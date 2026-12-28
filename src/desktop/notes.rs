@@ -232,7 +232,11 @@ impl Notebook {
                 .enumerate()
                 .filter(|(_, t)| t.done == checked)
             {
-                let label = format!(" {}  {}", if checked { "☑" } else { "☐" }, item.text);
+                let label = format!(
+                    " {}  {}",
+                    if checked { "[完成]" } else { "[待办]" },
+                    item.text
+                );
                 SendMessageW(
                     self.listbox,
                     LB_ADDSTRING,
