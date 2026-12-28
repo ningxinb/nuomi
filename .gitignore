@@ -1,0 +1,15 @@
+/target/
+/dist/
+*.tmp
+/nuomi
+/nuomi.exe
+/pet.txt
+/pet.lock
+/todos.txt
+
+# Local animation exports and comparisons
+/preview/pet.gif
+/preview/scratch-comparison.gif
+/preview/habits.gif
+/preview/scratch.gif
+/preview/nuomi.png

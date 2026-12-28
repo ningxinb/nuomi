@@ -1,0 +1,45 @@
+/* Only the task window uses these selectors. */
+#notebook, #notebook viewport, #notebook scrolledwindow { background: #fffcf6; color: #413a35; border: none; }
+#notebook { font-family: "Noto Sans CJK SC", sans-serif; font-size: 14px; }
+#notebook #paper { background: #fffcf6; padding: 15px 18px 14px; border: 1px solid #e6dbcc; border-radius: 18px; }
+#notebook label { color: inherit; }
+#notebook #heading { font-size: 19px; font-weight: 700; letter-spacing: 1px; }
+#notebook #counter { color: #346e65; background: #e4f2eb; border-radius: 12px; font-size: 12px; padding: 3px 10px; }
+#notebook button { background: none; border: 0; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none;
+  color: #857b72; border-radius: 9px; min-width: 28px; min-height: 28px; padding: 0; transition: background-color 120ms ease; }
+#notebook button:hover { background-color: #efeae1; color: #423d38; }
+#notebook button:focus { outline: 1px dashed #598f86; outline-offset: -2px; }
+#notebook button#delete:hover { color: #bf5941; background-color: #ffebe3; }
+#notebook entry { min-height: 38px; padding: 0 12px; background: #ffffff; color: #393633; caret-color: #26685c;
+  box-shadow: none; border-radius: 11px; border: 1px solid #e4dace; font-size: 14px; }
+#notebook entry:focus { border-color: #4a897d; box-shadow: 0 0 0 1px #cce6dd; }
+#notebook entry placeholder { color: #968c81; }
+#notebook entry selection { color: white; background-color: #408478; }
+#notebook button#commit { min-width: 62px; min-height: 40px; color: white; background: #246d61; font-weight: bold; border-radius: 11px; }
+#notebook button#commit:hover { background: #18574d; }
+#notebook #task, #notebook #editing { min-height: 46px; border-bottom: 1px solid #eee8df; padding: 1px 5px 1px 2px; }
+#notebook #editing { background: #f9efdb; border-radius: 9px; }
+#notebook button#mark, #notebook button#checked { min-width: 19px; min-height: 19px; border-radius: 50%;
+  border: 1.5px solid #baa894; margin: 0 5px 0 2px; }
+#notebook button#mark:hover { border-color: #247765; background: #e7f5ed; }
+#notebook button#checked { background: #3f8b78; color: white; border-color: #3f8b78; }
+#notebook button#title, #notebook button#finished { min-height: 38px; padding: 4px 3px; color: #403931; background: transparent; }
+#notebook button#finished { color: #918a83; }
+#notebook button#title:hover, #notebook button#finished:hover { color: #176b5d; }
+#notebook #empty { color: #7a7168; font-size: 14px; }
+#notebook #foot { padding-top: 9px; border-top: 1px solid #ebe3d8; }
+#notebook #note { color: #81766b; font-size: 12px; }
+#notebook #error { color: #ae4737; font-size: 12px; }
+#notebook button#undo { font-size: 13px; color: #236958; padding: 0 6px; }
+#notebook progressbar, #notebook trough, #notebook progress { min-height: 5px; border: 0; border-radius: 7px; }
+#notebook trough { background: #eee8df; }
+#notebook progress { background: #62a796; }
+#notebook button#close {
+  min-width: 70px; min-height: 36px; border-radius: 11px;
+  background-color: #eeebe2; color: #544b43; font-size: 14px; font-weight: 600;
+}
+#notebook button#close:hover { background-color: #f8ddca; color: #8d4325; }
+#notebook button#cancel { min-width: 42px; min-height: 36px; color: #735c4e; }
+#notebook button#cancel:hover { background-color: #f6e8d6; }
+#notebook entry image { color: #518375; margin-right: 6px; }
+#notebook #note { color: #71665c; }
