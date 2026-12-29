@@ -2,6 +2,8 @@
 use super::*;
 #[path = "win32/api.rs"]
 pub(crate) mod api;
+#[path = "notify.rs"]
+mod notify;
 use api::*;
 use std::{
     mem::{size_of, zeroed},
@@ -66,7 +68,7 @@ pub(super) fn position(win: Ptr, pos: &mut (i32, i32)) {
         *pos = (r.left, r.top);
     }
 }
-pub(super) fn quit() {
+pub(crate) fn quit() {
     unsafe { PostQuitMessage(0) }
 }
 pub(super) fn lock_file(path: &std::path::Path) -> io::Result<File> {
@@ -298,6 +300,9 @@ fn key(v: usize) -> u32 {
     }
 }
 unsafe extern "system" fn procedure(w: Ptr, id: u32, a: usize, b: isize) -> isize {
+    if notify::handle(w, id, a, b) {
+        return 0;
+    }
     let x = b as i16 as i32;
     let y = (b >> 16) as i16 as i32;
     match id {
@@ -414,6 +419,7 @@ pub fn run() -> io::Result<()> {
         if host.app.quit {
             return Err(io::Error::last_os_error());
         }
+        let tray = notify::Tray::new(win);
         ShowWindow(win, 4);
         host.keep_above(true);
         host.remember();
@@ -448,6 +454,8 @@ pub fn run() -> io::Result<()> {
                 std::thread::sleep(period.saturating_sub(start.elapsed()));
             }
         }
+        host.shutdown();
+        drop(tray);
         drop(host);
         DestroyWindow(win);
     }

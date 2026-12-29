@@ -1,4 +1,6 @@
 //! GTK 3 and X11 display integration.
+#[path = "indicator.rs"]
+mod indicator;
 use super::*;
 use crate::kitten;
 use std::{
@@ -158,7 +160,7 @@ extern "C" fn blur(_: Ptr, _: Ptr, _: Ptr) -> i32 {
     0
 }
 extern "C" fn close(_: Ptr, _: Ptr, _: Ptr) -> i32 {
-    enqueue(Input::Close);
+    quit();
     1
 }
 extern "C" fn down(_: Ptr, e: Ptr, _: Ptr) -> i32 {
@@ -318,7 +320,7 @@ pub(super) fn position(win: Ptr, pos: &mut (i32, i32)) {
 pub(super) fn native_window(win: Ptr) -> Ptr {
     unsafe { gtk_widget_get_window(win) }
 }
-pub(super) fn quit() {
+pub(crate) fn quit() {
     unsafe { gtk_main_quit() }
 }
 pub(super) fn lock_file(path: &std::path::Path) -> io::Result<File> {
@@ -360,7 +362,7 @@ pub fn run() -> io::Result<()> {
         let title = CString::new("糯米 · 桌面宠物").unwrap();
         gtk_window_set_title(win, title.as_ptr());
         gtk_window_set_decorated(win, 0);
-        gtk_window_set_skip_taskbar_hint(win, 1);
+        gtk_window_set_skip_taskbar_hint(win, 0);
         gtk_window_set_skip_pager_hint(win, 1);
         gtk_window_set_focus_on_map(win, 0);
         gtk_window_set_resizable(win, 0);
@@ -372,10 +374,10 @@ pub fn run() -> io::Result<()> {
         gtk_widget_set_app_paintable(win, 1);
         gtk_widget_set_size_request(win, w, h);
         gtk_window_move(win, pos.0, pos.1);
-        let ic = Canvas::new(128, 128);
-        kitten::cat(&ic, 60., 118., 0.58, &host.app.motion, host.app.pet.hat);
-        let pix = gdk_pixbuf_get_from_surface(ic.surface(), 0, 0, 128, 128);
+        let ic = kitten::avatar(64);
+        let pix = gdk_pixbuf_get_from_surface(ic.surface(), 0, 0, 64, 64);
         gtk_window_set_icon(win, pix);
+        let _tray = indicator::Tray::new(win, pix, &ic);
         g_object_unref(pix);
         gtk_widget_add_events(
             win,
@@ -412,7 +414,9 @@ pub fn run() -> io::Result<()> {
         let callback = gtk_widget_add_tick_callback(win, tick, null_mut(), null_mut());
         gtk_main();
         gtk_widget_remove_tick_callback(win, callback);
-        HOST.with(|cell| cell.borrow_mut().take());
+        if let Some(mut host) = HOST.with(|cell| cell.borrow_mut().take()) {
+            host.shutdown();
+        }
     }
     Ok(())
 }

@@ -110,5 +110,14 @@ grep -Fxq $'1\t给薄荷浇水' "$file"
 grep -Fxq $'0\tReview notes' "$file"
 click 321 44
 hidden
-stop_pet
+# Exit and dismiss must be distinct even after editing and undoing a removal.
+open_list
+click 50 354
+wait "$pid"
+test ! -s "$dir/pet.lock"
+start_pet
+open_list
+key ctrl+q
+wait "$pid"
+test ! -s "$dir/pet.lock"
 echo PASS

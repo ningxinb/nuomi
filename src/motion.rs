@@ -46,6 +46,17 @@ fn follow(src: f64, dst: f64, rate: f64, dt: f64) -> f64 {
     mix(dst, src, (-rate * dt).exp())
 }
 
+// Signed projections onto the screen, independent of the planted feet.
+// A front-facing cat can still be standing in the middle of a turn.
+#[derive(Clone, Copy, Default)]
+pub struct Heading {
+    pub eyes: f64,
+    pub head: f64,
+    pub shoulders: f64,
+    pub hips: f64,
+    pub low: f64,
+}
+
 #[derive(Clone)]
 pub struct Motion {
     pub t: f64,
@@ -67,7 +78,7 @@ pub struct Motion {
     pub subpixel: (f64, f64),
     pub load: f64,
     pub travel: f64,
-    pub glance: f64,
+    pub heading: Heading,
     pub flight: Option<f64>,
     pub impact: f64,
     speed: f64,
@@ -111,7 +122,7 @@ impl Default for Motion {
             subpixel: (0., 0.),
             load: 0.,
             travel: 0.,
-            glance: 0.,
+            heading: Heading::default(),
             flight: None,
             impact: 0.,
             speed: 0.,
@@ -210,6 +221,36 @@ impl Motion {
             self.intent = dx.signum()
         }
     }
+    pub fn standing(&self) -> f64 {
+        mix(self.walk, 1., self.pivot)
+    }
+    pub fn tail_root(&self) -> f64 {
+        (1. - self.standing() - self.heading.hips).clamp(-1., 1.)
+    }
+    fn turn(&mut self, dt: f64, intent: f64) {
+        let reversing = intent * self.facing < 0.;
+        // Keep the weight up through the instant when the paws exchange
+        // sides. Release the turn on the outgoing step or if the cat stops.
+        if reversing {
+            self.pivot = follow(self.pivot, 1., 34. * self.standing(), dt);
+        } else if intent == 0. || self.walk > 0.9 {
+            self.pivot = follow(self.pivot, 0., 13., dt);
+        }
+        let axis = self.facing * self.walk;
+        let aim = if intent == 0. { axis } else { intent };
+        let h = &mut self.heading;
+        // Look back over the shoulder while braking. Limit neck rotation
+        // until the front feet have started stepping across.
+        h.eyes = follow(h.eyes, aim, 42., dt);
+        let range = 0.82 + 0.085 * self.run + 0.065 * self.stalk;
+        let yaw = (h.eyes * range).clamp(-1. + 0.63 * axis.max(0.), 1. + 0.63 * axis.min(0.));
+        h.head = follow(h.head, yaw, 16. + 3. * self.run, dt);
+        let chest = mix(axis, h.head, 0.33 * self.pivot);
+        h.shoulders = follow(h.shoulders, chest, 24., dt);
+        h.hips = follow(h.hips, mix(axis, h.shoulders, 0.42), 14., dt);
+        h.low = follow(h.low, self.stalk.max(self.crouch), 19., dt);
+        self.tail_side = follow(self.tail_side, self.tail_root(), 10., dt);
+    }
     pub fn rear_lift(&self) -> f64 {
         self.impact * (1. - smooth(self.release / 0.082))
     }
@@ -226,9 +267,15 @@ impl Motion {
         self.speed = speed;
         self.load = follow(self.load, impulse, 11., dt);
         let airborne = self.flight.is_some();
+        // A crouched cat can rotate its feet without straightening up.
+        let reversing = self.intent * self.facing < 0. && !airborne;
+        let stance = if reversing {
+            0.
+        } else {
+            self.crouch.max(self.stalk)
+        };
         let target = smooth(speed / 42.)
-            .max(self.crouch)
-            .max(self.stalk)
+            .max(stance)
             .max(self.pounce)
             .max(self.impact)
             .max(if airborne { 1. } else { self.air });
@@ -236,7 +283,11 @@ impl Motion {
         // the first frame after idling has an unusually long time step.
         let rising = target > self.walk;
         let limit = (if rising { 4.7 } else { 4.25 }) * dt;
-        let delta = follow(self.walk, target, if rising { 19. } else { 14. }, dt) - self.walk;
+        let delta = if reversing && !rising {
+            target - self.walk
+        } else {
+            follow(self.walk, target, if rising { 19. } else { 14. }, dt) - self.walk
+        };
         self.walk = (self.walk + delta.clamp(-limit, limit)).clamp(0., 1.);
         self.travel = follow(
             self.travel,
@@ -253,25 +304,13 @@ impl Motion {
         }
         let intent = if self.intent != 0. {
             self.intent
-        } else if speed > 20. {
+        } else if speed > 20. || stance > 0.25 || airborne || self.pounce > 0. {
             self.facing
         } else {
             0.
         };
         self.intent = 0.;
-        self.pivot = follow(
-            self.pivot,
-            if intent * self.facing < 0. { 1. } else { 0. },
-            12.,
-            dt,
-        );
-        let preview = if intent * self.facing < 0. {
-            intent * 0.48
-        } else {
-            intent * (1. - self.walk) * 0.36
-        };
-        self.glance = follow(self.glance, preview, 17., dt);
-        self.tail_side = follow(self.tail_side, mix(1., -self.facing, self.walk), 11., dt);
+        self.turn(dt, intent);
         self.slope = follow(self.slope, vy / speed.max(10.), 9., dt);
         // A screen-vertical step is foreshortened. Use the same projection
         // for swing targets and cadence, preserving the true travel vector.
@@ -356,7 +395,7 @@ mod tests {
             m.aim(-1e2);
             m.drive(dt, 0., 0., 0.);
         }
-        assert!(m.glance < -0.4 && m.walk < 0.05 && m.travel < 0.02);
+        assert!(m.heading.head < -0.4 && m.walk < 0.05 && m.travel < 0.02);
     }
     #[test]
     fn jump_recovery_does_not_compress_twice() {

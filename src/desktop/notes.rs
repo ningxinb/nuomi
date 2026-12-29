@@ -20,6 +20,7 @@ const REMOVE: usize = 105;
 const UNDO: usize = 106;
 const CANCEL: usize = 107;
 const ROWS: usize = 108;
+const EXIT: usize = 110;
 const LB_RESETCONTENT: u32 = 0x184;
 const LB_GETCURSEL: u32 = 0x188;
 const LB_ADDSTRING: u32 = 0x180;
@@ -36,7 +37,9 @@ unsafe extern "system" fn panel(w: Ptr, id: u32, a: usize, b: isize) -> isize {
         WM_ACTIVATE if a & 65535 == 0 => enqueue(CLOSE),
         WM_COMMAND => {
             let (control, event) = (a & 65535, a >> 16);
-            if control == ROWS && event == 2 {
+            if control == EXIT && event == 0 {
+                crate::desktop::platform::quit();
+            } else if control == ROWS && event == 2 {
                 enqueue(EDIT);
             } else if (CLOSE..=CANCEL).contains(&control) && event == 0 {
                 enqueue(control);
@@ -150,8 +153,9 @@ impl Notebook {
         button("编辑", EDIT, 126, 319, 68);
         button("删除", REMOVE, 203, 319, 68);
         let undo = button("撤销删除", UNDO, 280, 319, 104);
-        let note = control("STATIC", "", 0, 0, 18, 367, 276, 42);
-        let cancel = button("取消", CANCEL, 302, 365, 82);
+        let note = control("STATIC", "", 0, 0, 18, 367, 196, 43);
+        button("退出糯米", EXIT, 280, 365, 104);
+        let cancel = button("取消", CANCEL, 203, 365, 68);
         let data = List::load(&path);
         Some(Self {
             owner,
@@ -201,6 +205,7 @@ impl Notebook {
             match msg.w {
                 0x1b => enqueue(CLOSE),
                 0x57 if ctrl => enqueue(CLOSE),
+                0x51 if ctrl => crate::desktop::platform::quit(),
                 0x0d => enqueue(if msg.hwnd == self.listbox { EDIT } else { SAVE }),
                 0x20 if msg.hwnd == self.listbox => enqueue(CHECK),
                 0x2e if msg.hwnd == self.listbox => enqueue(REMOVE),
@@ -272,9 +277,9 @@ impl Notebook {
             if !self.readable {
                 "读取失败，已保护原文件"
             } else if self.editing.is_some() {
-                "回车保存，收起保留草稿"
+                "回车保存，收起留草稿"
             } else {
-                "双击编辑，空格切换完成状态"
+                "双击编辑，空格切换完成"
             },
         );
     }

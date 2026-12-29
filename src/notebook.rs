@@ -111,7 +111,8 @@ const COMMIT: usize = 2;
 const CANCEL: usize = 3;
 
 const UNDO: usize = 4;
-const ROW: usize = 5;
+const EXIT: usize = 5;
+const ROW: usize = 6;
 thread_local! {
     static QUEUE:RefCell<Vec<usize>>=const{RefCell::new(Vec::new())};
     static COMPOSING:Cell<bool>=const{Cell::new(false)};
@@ -120,7 +121,11 @@ fn enqueue(id: usize) {
     QUEUE.with(|q| q.borrow_mut().push(id));
 }
 extern "C" fn activate(_: Ptr, code: Ptr) {
-    enqueue(code as usize)
+    if code as usize == EXIT {
+        crate::desktop::platform::quit();
+    } else {
+        enqueue(code as usize)
+    }
 }
 extern "C" fn delete(_: Ptr, _: Ptr, _: Ptr) -> i32 {
     enqueue(CLOSE);
@@ -135,6 +140,10 @@ extern "C" fn key(_: Ptr, event: Ptr, _: Ptr) -> i32 {
     unsafe {
         gdk_event_get_keyval(event, &mut k);
         gdk_event_get_state(event, &mut state);
+    }
+    if state & 4 != 0 && matches!(k, 81 | 113) {
+        crate::desktop::platform::quit();
+        return 1;
     }
     // Leave the first Escape to an active input method.
     if k == 0xff1b && !COMPOSING.with(Cell::get) || state & 4 != 0 && matches!(k, 87 | 119) {
@@ -306,8 +315,18 @@ impl Notebook {
         let listbox = gtk_box_new(1, 0);
         gtk_container_add(viewport, listbox);
         let foot = add(paper, named(gtk_box_new(0, 6), "foot"), false);
+        add(
+            foot,
+            action(
+                gtk_button_new_with_label(cs("退出糯米").as_ptr()),
+                "exit",
+                "保存并退出糯米  Ctrl+Q",
+                EXIT,
+            ),
+            false,
+        );
         let note = add(foot, text("", "note"), true);
-        gtk_label_set_xalign(note, 0.);
+        gtk_label_set_xalign(note, 1.);
         gtk_widget_set_size_request(note, -1, 28);
         let undo = add(
             foot,
@@ -451,13 +470,13 @@ impl Notebook {
             .as_ptr(),
         );
         if !self.readable {
-            self.hint("清单读取失败，已保护原文件", true);
+            self.hint("读取失败，已保护原文件", true);
         } else if self.editing.is_some() {
-            self.hint("回车保存  ·  收起保留草稿", false);
+            self.hint("回车保存  ·  收起留草稿", false);
         } else if done == n && n > 0 {
             self.hint("今天的待办都完成啦", false);
         } else {
-            self.hint("回车添加  ·  点外部或按 Esc 收起", false);
+            self.hint("回车添加  ·  Esc 收起", false);
         }
         gtk_widget_show_all(self.win);
         if self.editing.is_none() {

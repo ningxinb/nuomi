@@ -148,9 +148,14 @@ impl Canvas {
         }
     }
     pub fn png(&self, path: &str) {
+        assert!(self.try_png(path), "无法写入预览图");
+    }
+    pub fn try_png(&self, path: &str) -> bool {
         self.sync();
-        let name = CString::new(path).unwrap();
-        unsafe { assert_eq!(cairo_surface_write_to_png(self.s, name.as_ptr()), 0) }
+        let Ok(name) = CString::new(path) else {
+            return false;
+        };
+        unsafe { cairo_surface_write_to_png(self.s, name.as_ptr()) == 0 }
     }
     pub fn surface(&self) -> Ptr {
         self.sync();

@@ -43,3 +43,5 @@
 #notebook button#cancel:hover { background-color: #f6e8d6; }
 #notebook entry image { color: #518375; margin-right: 6px; }
 #notebook #note { color: #71665c; }
+#notebook button#exit { font-size: 13px; padding: 0 5px; color: #785e50; }
+#notebook button#exit:hover { color: #9c432b; background-color: #f9e6dc; }

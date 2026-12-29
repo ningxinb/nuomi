@@ -4,4 +4,4 @@ version = 3
 
 [[package]]
 name = "nuomi"
-version = "7.7.0"
+version = "7.7.2"

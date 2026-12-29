@@ -6,6 +6,51 @@ use crate::{
     kitten,
     motion::{smooth, Motion},
 };
+
+/// One uninterrupted shot. Reverse at a walk, in a crouch and at a gallop
+/// using the same braking and foot contacts as desktop exploration.
+#[test]
+#[ignore = "export the 60 Hz turning study to NUOMI_FRAMES"]
+fn turns() {
+    let dir = std::env::var("NUOMI_FRAMES").unwrap();
+    let field = Field {
+        left: 130.,
+        right: 638.,
+        top: 0.,
+        bottom: 216.,
+        scale: 1.,
+    };
+    let mut brain = Brain::new(Point::new(196., field.bottom), 27);
+    let mut m = Motion::default();
+    let c = Canvas::new(768, 248);
+    let dt = 1. / 60.;
+    for i in 0..600 {
+        let t = i as f64 * dt;
+        let right = t < 2.35 || (5.0..7.1).contains(&t);
+        let goal = Point::new(if right { field.right } else { field.left }, field.bottom);
+        let low = crate::motion::beat(t, 3.55, 4.02, 6.15, 6.56);
+        let speed = if t < 6.15 { 103. - 52. * low } else { 365. };
+        let look = ((goal.x - brain.pos.x) / 80.).clamp(-1., 1.);
+        m.step(dt, false, false, Some((look, 0.18 + 0.26 * low)));
+        m.stalk = low;
+        brain.approach(goal, speed, dt, field, &mut m);
+        c.round(0., 0., 768., 248., 0.);
+        c.grad(0., 210., 0xc7e4e5, 0xffedcb);
+        c.fill();
+        c.dot(649., 64., 32., 0xfff5d6);
+        for (y, rise, color) in [(154., -69., 0xb2d4c8), (156., 48., 0x8dbdb7)] {
+            c.path(0., y);
+            c.curve(275., y + rise, 472., y - rise * 1.7, 768., y - 9.);
+            c.to(768., 190.);
+            c.to(0., 190.);
+            c.paint(color);
+        }
+        c.rect(0., 186., 768., 62., 0., 0xf7dfbe);
+        c.line(0., 187., 768., 187., 0xfff1d7, 3.);
+        kitten::cat(&c, brain.pos.x, brain.pos.y, 1., &m, 1);
+        c.png(&format!("{dir}/turn{i:03}.png"));
+    }
+}
 #[test]
 #[ignore = "export the controller demonstration to NUOMI_FRAMES"]
 fn choreography() {
@@ -172,4 +217,42 @@ fn poses() {
         }
         c.png(&format!("{dir}/{name}.png"));
     }
+}
+
+/// Sweep the turn and crouch in both directions, at the actual desktop scale.
+#[test]
+#[ignore = "export head pose comparisons to NUOMI_FRAMES"]
+fn profile_sheet() {
+    let dir = std::env::var("NUOMI_FRAMES").unwrap();
+    let c = Canvas::new(1000, 774);
+    c.rect(0., 0., 1000., 774., 0., 0xdcefe9);
+    for (row, (speed, low, sign)) in [
+        (100., 0., -1.),
+        (56., 1., -1.),
+        (347., 0., -1.),
+        (62., 1., 1.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut m = Motion::default();
+        for i in 0..80 {
+            let dt = 1. / 60.;
+            m.step(dt, false, false, Some((sign * 0.78, 0.25)));
+            m.stalk = low;
+            m.crouch = low * 0.65;
+            m.drive(dt, speed * sign, 0., speed * dt);
+            if let Some(col) = [4, 10, 18, 65].iter().position(|n| *n == i) {
+                kitten::cat(
+                    &c,
+                    125. + col as f64 * 250.,
+                    181. + row as f64 * 193.,
+                    1.,
+                    &m,
+                    1,
+                );
+            }
+        }
+    }
+    c.png(&format!("{dir}/profile.png"));
 }

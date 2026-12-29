@@ -68,6 +68,8 @@ enum Input {
     Leave,
     Blur,
     Key(u32, bool, bool),
+    OpenTasks,
+    #[cfg(windows)]
     Close,
 }
 struct Press {
@@ -370,6 +372,12 @@ impl Desktop {
                 self.app.left = false;
                 self.app.right = false;
             }
+            Input::OpenTasks => {
+                if !self.app.tasks_open {
+                    self.action(Action::Tasks);
+                }
+            }
+            #[cfg(windows)]
             Input::Close => self.app.quit = true,
             Input::Key(code, down, ctrl) => {
                 if self.app.game.is_some() && matches!(code, 0xff51 | 97 | 0xff53 | 100) {
@@ -529,6 +537,13 @@ impl Desktop {
             }
         }
     }
+    // Every exit, including a tray close with the frame clock stopped, goes
+    // through this final write while this process still owns the profile.
+    fn shutdown(&mut self) {
+        self.remember();
+        self.save();
+        let _ = self.lock.set_len(0);
+    }
     fn update(&mut self, time: i64) {
         let dt = self.frame.delta(time);
         let events = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
@@ -567,9 +582,6 @@ impl Desktop {
         self.keep_above(false);
         self.publish_state();
         if self.app.quit {
-            self.remember();
-            self.save();
-            let _ = self.lock.set_len(0);
             platform::quit();
             return;
         }

@@ -454,7 +454,14 @@ impl Brain {
     }
     // Braking distance v²/2a determines how soon to slow down. Reverse
     // directions by planting the paws before turning through a front view.
-    fn approach(&mut self, goal: Point, cruise: f64, dt: f64, f: Field, m: &mut Motion) -> bool {
+    pub(crate) fn approach(
+        &mut self,
+        goal: Point,
+        cruise: f64,
+        dt: f64,
+        f: Field,
+        m: &mut Motion,
+    ) -> bool {
         let offset = goal.minus(self.pos);
         m.aim(offset.x);
         let dist = offset.norm();
@@ -698,6 +705,9 @@ impl Brain {
                                 drove = true;
                                 self.approach(self.target(p, f), 51., dt, f, m);
                             }
+                        } else {
+                            // Stay low while stepping around to face the prey.
+                            m.stalk = low;
                         }
                     }
                 }
@@ -717,7 +727,8 @@ impl Brain {
                         self.chase_delay = 1.5;
                         self.velocity = Point::default();
                     } else if let Some(p) = cursor {
-                        m.stalk = low * (-7. * dt).exp();
+                        // Finish the crossover before lifting the chest to run.
+                        m.stalk = low * (-7. * dt * (1. - m.pivot)).exp();
                         if !self.spring(p, f, m.facing) {
                             let goal = self.target(p, f);
                             drove = true;
@@ -970,6 +981,72 @@ mod tests {
             woke |= slept && m.cat.stretch > 0.9;
         }
         assert!(slept && woke);
+    }
+    #[test]
+    fn about_turn_leads_with_the_eyes_and_finishes_with_the_tail() {
+        for hz in [30, 60, 144] {
+            let dt = 1. / hz as f64;
+            for speed in [51., 103., 365.] {
+                for side in [-1., 1.] {
+                    let mut m = Motion::default();
+                    let mut b = Brain::new(Point::new(640., 600.), 27);
+                    m.stalk = if speed < 60. { 1. } else { 0. };
+                    let mut crossed = [None; 5];
+                    for i in -hz..hz {
+                        let dir = if i < 0 { -side } else { side };
+                        let goal = Point::new(640. + 510. * dir, 600.);
+                        m.step(dt, false, false, Some((dir, 0.)));
+                        b.approach(goal, speed, dt, F, &mut m);
+                        if i < 0 {
+                            continue;
+                        }
+                        assert!(
+                            m.standing() > 0.94,
+                            "sat down at {hz} Hz, {speed}, frame {i}"
+                        );
+                        let h = m.heading;
+                        let chain = [h.eyes, h.head, h.shoulders, h.hips, -m.tail_side];
+                        for (when, x) in crossed.iter_mut().zip(chain) {
+                            if x * side > 0. && when.is_none() {
+                                *when = Some(i);
+                            }
+                        }
+                    }
+                    let times = crossed.map(|i| i.expect("unfinished turn"));
+                    assert!(
+                        times.windows(2).all(|w| w[0] < w[1]),
+                        "{hz} Hz, {speed}, {side}: {times:?}"
+                    );
+                    assert!(times[1] as f64 * dt < 0.15);
+                }
+            }
+        }
+    }
+    #[test]
+    fn stalking_does_not_straighten_when_the_pointer_crosses() {
+        let mut b = Brain::new(Point::new(640., 600.), 27);
+        let mut m = Motion::default();
+        b.mode = Mode::Stalk(0.);
+        let automatic = Input {
+            enabled: true,
+            ..Input::default()
+        };
+        for _ in 0..26 {
+            advance(&mut b, &mut m, automatic, &[], Some(Point::new(345., 510.)));
+        }
+        assert_eq!(m.stalk, 1.);
+        for _ in 0..20 {
+            advance(&mut b, &mut m, automatic, &[], Some(Point::new(910., 510.)));
+            assert!(
+                m.heading.low > 0.97 && m.standing() > 0.94,
+                "t={} low={} stand={} mode={:?}",
+                m.t,
+                m.heading.low,
+                m.standing(),
+                b.mode
+            );
+        }
+        assert!(m.facing > 0. && m.heading.head > 0.75);
     }
     #[test]
     fn stalk_brake_then_reverse() {

@@ -91,8 +91,7 @@ fn face_path(c: &Canvas, ears: [f64; 2]) {
     c.close();
 }
 
-fn paint_fur(c: &Canvas, [left, right, x, y]: [f64; 4]) {
-    let ears = [left, right];
+fn paint_fur(c: &Canvas, ears: [f64; 2], x: f64, y: f64, turn: f64) {
     face_path(c, ears);
     c.grad(-65., 105., 0xffc368, 0xf68b44);
     c.fill();
@@ -103,6 +102,11 @@ fn paint_fur(c: &Canvas, [left, right, x, y]: [f64; 4]) {
         let a = ears[i];
         c.save();
         c.scale(d, 1.);
+        // The far ear turns away, while its base stays on the skull.
+        let far = (turn * d).max(0.);
+        c.at(52., -34.);
+        c.scale(1. - 0.32 * far, 1. - 0.1 * far);
+        c.at(-52., 34.);
         // Pink ear cartilage and tufts that fold independently on each side.
         c.path(33., -40.);
         c.curve(43., -48., 54. + a, -62. + a, 59. + a, -58. + a);
@@ -128,7 +132,7 @@ fn paint_fur(c: &Canvas, [left, right, x, y]: [f64; 4]) {
     c.grad(-47., 91., 0xffc875, 0xf98643);
     c.fill();
     c.save();
-    c.at(x, y);
+    c.at(x - 8. * turn, y);
     c.path(-6., -51.);
     c.curve(-6., -20., 6., -22., 6., -52.);
     c.paint(RUST);
@@ -138,17 +142,22 @@ fn paint_fur(c: &Canvas, [left, right, x, y]: [f64; 4]) {
         c.path(13., -52.);
         c.curve(9., -25., 20., -25., 25., -49.);
         c.paint(0xe77a37);
+        // Temple markings stay at the temples as the blaze turns.
+        c.save();
+        c.at(-d * (x - 12. * turn), 0.);
         c.path(66., -21.);
         c.curve(46., -15., 45., -7., 69., -12.);
         c.paint(RUST);
         c.path(71., -6.);
         c.curve(50., -5., 49., 4., 72., 3.);
         c.paint(RUST);
+        c.restore();
         c.path(32., -38.);
         c.curve(36., -37., 40., -34., 43., -31.);
         c.stroke(0xffdf9c, 3.);
         c.restore();
     }
+    c.at(8. * turn, 0.);
     c.path(-96., 9.);
     c.to(-57., 12.);
     c.to(-60., 7.);
@@ -185,7 +194,9 @@ struct Expression {
 }
 fn head(c: &Canvas, m: &Motion, hat: usize, e: Expression) {
     let t = m.t;
-    let turn = (m.walk * m.facing + m.glance * 0.66 - 0.36 * m.cat.scratch.lean).clamp(-1., 1.);
+    // Project a three-quarter view. One turn drives both orbital sockets,
+    // muzzle, coat markings and whiskers, including on the way back to a sit.
+    let turn = (m.heading.head - 0.36 * m.cat.scratch.lean).clamp(-1., 1.);
     let side = turn.abs();
     let twitch = |q: f64| 7. * beat(q, 0., 0.105, 0.13, 0.42) + 3. * beat(q, 0.39, 0.5, 0.52, 0.75);
     let droop = 12. * m.cat.warn - m.cat.listen * 2.
@@ -193,35 +204,32 @@ fn head(c: &Canvas, m: &Motion, hat: usize, e: Expression) {
         + m.rest.max(m.cat.nap) * 5.5
         + 3. * e.joy
         + 2. * e.yawn
-        + m.run * 4.
+        + m.run * 5.
         + m.air * 3.
-        + m.stalk * 5.;
+        + m.heading.low * 2.;
+    let turn_ear = 4. * (m.heading.head - m.heading.shoulders);
     let ears = [
         droop
+            + turn_ear.max(0.)
             + m.cat.scratch.ear(-1.)
             + 4. * m.cat.listen * (m.cat.look + 1.)
             + twitch((t + 4.) % 7.8),
         droop
+            + (-turn_ear).max(0.)
             + m.cat.scratch.ear(1.)
             + 4. * m.cat.listen * (1. - m.cat.look)
             + twitch((t + 1.) % 10.4),
     ];
-    paint_fur(
-        c,
-        [
-            ears[0],
-            ears[1],
-            e.yaw * 9. + turn * 29.,
-            -7. * m.cat.scratch.lift,
-        ],
-    );
+    let muzzle = 27.5 * turn + 10. * e.yaw;
+    paint_fur(c, ears, muzzle, -7. * m.cat.scratch.lift, turn);
     c.save();
     // The eyes and muzzle tip upward together as the neck extends.
     c.at(0., -9. * m.cat.scratch.lift);
     let brow = 1.8 * e.wow;
     let blink = |q: f64| beat(q, 0., 0.082, 0.117, 0.23);
-    let closed = blink((t + 2.5) % 4.8)
-        .max(blink((t + 2.13) % 14.4))
+    let alert = m.heading.low.max(m.run).max(m.pivot);
+    let idle_blink = blink((t + 2.5) % 4.8).max(blink((t + 2.13) % 14.4));
+    let closed = (idle_blink * (1. - smooth(alert)))
         .max(m.rest)
         .max(m.cat.nap)
         .max(m.cat.blink)
@@ -232,12 +240,12 @@ fn head(c: &Canvas, m: &Motion, hat: usize, e: Expression) {
     for d in [-1., 1.] {
         c.save();
         c.scale(d, 1.);
-        let u = e.yaw * d;
         let leading = (turn * d).max(0.);
-        let cheek = 45. + u * 7. + d * turn * 16.;
+        let orbit = 30. - 4. * side + d * (21. * turn + 7. * e.yaw);
+        let cheek = 45. + d * (11.5 * turn + 5. * e.yaw);
         c.save();
         c.at(cheek, 19.);
-        c.scale((1. - leading * 1.35).max(0.001), 1.);
+        c.scale(1. - leading * 0.41, 1. - leading * 0.15);
         c.at(-cheek, -19.);
         c.ellipse(cheek, 19., 10.2, 5.25, 0xffb5a1);
         for dx in [-4., 0., 4.] {
@@ -252,36 +260,22 @@ fn head(c: &Canvas, m: &Motion, hat: usize, e: Expression) {
         }
         c.restore();
         c.save();
-        c.at(turn * d * 36., 0.);
-        if leading > 0.55 {
-            c.at(26., -15.);
-            c.scale((1. - (leading - 0.55) * 2.3).max(0.001), 1.);
-            c.at(-26., 15.)
-        }
-        c.path(23. + u * 10., -14. - brow);
-        c.curve(
-            25. + u * 10.,
-            -17. - brow,
-            30. + u * 10.,
-            -18. - brow,
-            32. + u * 10.,
-            -17. - brow,
-        );
+        c.at(orbit, -brow);
+        c.scale(1. - 0.26 * leading, 1.);
+        c.path(-7., -14.);
+        c.curve(-5., -17., 0., -18., 2., -17.);
         c.stroke(0xac552e, 2.4);
         c.restore();
-        let a = 60. + turn * d * 13. - side * 9.;
-        c.line(a, 13., a + 17., 10. + e.nuzzle, LINE, 2.);
-        c.line(a - 2., 19., a + 15., 22. + e.nuzzle, LINE, 2.);
+        let root = 59. + d * (turn * 10. + 4. * e.yaw) - 5. * side;
+        let tip = root + 18. + 1.5 * leading;
+        c.line(root, 13., tip, 10. + e.nuzzle, LINE, 2.);
+        c.line(root - 2., 19., tip - 2., 22. + e.nuzzle, LINE, 2.);
         c.restore();
-        let shrink = 1. - smooth((leading - 0.36) / 0.53);
-        if shrink > 0.01 {
-            c.start(
-                30. * d + e.yaw * 10. + turn * (32. - leading * 10.),
-                3. - 1.2 * e.joy,
-                1.,
-            );
-            c.scale(shrink, 1.);
+        {
+            c.start(orbit * d, 3. - 1.2 * e.joy - leading * 1.5, 1.);
+            c.scale(1. - 0.26 * leading, 1. - 0.08 * leading);
             let mut gaze = m.gaze;
+            gaze.0 = mix(gaze.0, m.heading.eyes, 0.78 * m.standing());
             gaze.0 = mix(gaze.0, m.cat.look, m.cat.look.abs());
             gaze.1 -= 0.65 * m.cat.ask;
             if m.cat.scratch.brace > 0.05 {
@@ -301,7 +295,7 @@ fn head(c: &Canvas, m: &Motion, hat: usize, e: Expression) {
         }
     }
     c.save();
-    c.at(14. * e.yaw + turn * 41., 0.9 * m.gaze.1);
+    c.at(muzzle, 0.9 * m.gaze.1);
     c.scale(1. - 0.16 * side, 1.);
     let open = (e.open + e.yawn + e.chew).clamp(0., 1.);
     if open > 0.05 {
@@ -338,25 +332,49 @@ fn head(c: &Canvas, m: &Motion, hat: usize, e: Expression) {
     }
 }
 
+/// A face-only crop remains readable at panel and notification-area sizes.
+pub fn avatar(size: i32) -> Canvas {
+    let c = Canvas::new(size, size);
+    let z = size as f64;
+    c.start(z * 0.5, z * 0.55, z / 160.);
+    head(
+        &c,
+        &Motion::default(),
+        1,
+        Expression {
+            yaw: 0.,
+            joy: 0.,
+            yawn: 0.,
+            nuzzle: 0.,
+            open: 0.,
+            chew: 0.,
+            wow: 0.,
+        },
+    );
+    c.restore();
+    c
+}
+
 // The curved stripe boundaries follow the tail as it swings.
 fn tail(c: &Canvas, m: &Motion, body: f64, raised: f64, hip_y: f64, length: f64) {
     let t = m.t;
-    let w = m.walk;
+    let w = m.standing();
     let h = m.held;
     let swish = (t * 2.05).sin() * 0.64 + (t * 3.78).sin() * 0.28;
     let whip = m.cat.warn * (t * 18.).sin();
     let bend = (t * 2.05 - 0.92).sin();
     let scratch = m.cat.scratch;
-    let d = mix(1., -m.facing, w);
-    let trailing = mix(d, m.tail_side, 0.8);
-    let hunting = m.stalk.max(m.pounce);
+    let d = m.tail_root();
+    let trailing = mix(d, m.tail_side, 0.9);
+    let sweep = 1. - trailing * trailing;
+    let hunting = m.heading.low.max(m.pounce);
     let speed = (m.run * w).max(m.air);
     let low = m.tail_low;
     let x0 = body + (32. + 12. * w + length * 0.5) * d;
     let y0 = mix(-24. - 34. * h, hip_y - 4., w);
     let x1 = body + (82. - 17. * w) * d;
     let y1 = mix(-1. - 29. * h, y0 - 6. - 11. * speed + 14. * hunting, w);
-    let x2 = (105. - 20. * w + swish * 5.) * d;
+    let x2 = (105. - 20. * w + swish * 5.) * mix(d, trailing, 0.32);
     let y2 = mix(-33. - 18. * h, y0 - 10. + 12. * hunting, w);
     // The tip trails the hips and flicks while the kitten is stalking.
     let flick = hunting * ((t * 12.).sin() * 4. + 6. * (t * 7.).sin());
@@ -366,6 +384,9 @@ fn tail(c: &Canvas, m: &Motion, body: f64, raised: f64, hip_y: f64, length: f64)
         (89. + 7. * bend + 32. * low + 5. * lag + 2. * m.wiggle).min(125.),
         w,
     ) * trailing;
+    // A low tail can still span most of the canvas as the body turns.
+    let limit = (109. - crate::stride::shift(m) * tip_x.signum()) / crate::stride::width(m.walk);
+    let tip_x = tip_x.clamp(-limit, limit);
     let tip_y = mix(
         -69. + 12. * swish - 16. * raised - 57. * m.cat.upright + whip * 17.,
         -133. - 24. * m.cat.upright
@@ -377,10 +398,13 @@ fn tail(c: &Canvas, m: &Motion, body: f64, raised: f64, hip_y: f64, length: f64)
             + 9. * m.load,
         w,
     );
+    // Foreshorten a tail passing behind the spine. It should disappear
+    // behind the shoulders instead of poking up between the ears.
+    let tip_y = mix(tip_y, -86. + 20. * low, sweep * sweep);
     let mid_x = (89. + 6. * swish + w * (low * 13. - 3.)) * mix(d, trailing, 0.55);
     let mid_y = mix(
         -42. - 5. * h - 24. * m.cat.upright + 7. * whip,
-        -89. + 21. * low + 19. * hunting + 9. * lag,
+        -89. + 21. * low + 19. * hunting + 9. * lag + 13. * sweep,
         w,
     );
     let flat = smooth(scratch.lean.abs());
@@ -400,7 +424,7 @@ fn tail(c: &Canvas, m: &Motion, body: f64, raised: f64, hip_y: f64, length: f64)
                 cubic(
                     mid_x,
                     mid_x + 3. * d,
-                    tip_x - (19. - 13. * low) * d,
+                    tip_x - (19. - 13. * low) * trailing,
                     tip_x,
                     v,
                 ),
@@ -654,17 +678,52 @@ fn moving_legs(m: &Motion, hip_y: f64, shoulder_y: f64, length: f64) -> [crate::
         }
     })
 }
+// Head motion relative to the shoulder girdle. At a walk the chin rises
+// slightly after weight transfer. At speed the neck reaches forward to
+// absorb spinal flexion. A stalking cat holds the sight line nearly level.
+fn neck(m: &Motion, spine: &crate::stride::Spine) -> (f64, f64, f64) {
+    let h = m.heading;
+    let stand = m.standing();
+    let low = h.low;
+    let run = m.run * stand * (1. - low);
+    let walk = (1. - m.run) * (1. - low) * m.travel * (1. - m.air);
+    let step = (2. * m.stride - 1.15).cos();
+    let reach = 20. + 2. * run + 2.5 * low + 0.85 * step * walk;
+    let x = h.head * reach + h.shoulders * (4. + 1.8 * m.load - 0.36 * spine.length);
+    let y = 11. * stand
+        + 4.6 * run
+        + 19.5 * low
+        + 9. * m.pitch
+        + (1. - 0.84 * low) * (0.23 * spine.bob + 0.18 * spine.shoulder)
+        + 0.82 * step * walk
+        + 1.35 * spine.arch * run
+        + 1.9 * m.gaze.1 * stand
+        + 2.8 * m.pivot * (1. - m.walk);
+    let pitch = h.head
+        * (-0.033
+            + 0.015 * step * walk
+            + run * (0.073 + 0.027 * spine.arch)
+            + 0.018 * low
+            + 0.105 * m.pitch
+            + 0.05 * m.slope
+            + 0.073 * m.gaze.1
+            + 0.18 * m.sniff);
+    (x, y, pitch)
+}
+
 pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
     let t = m.t;
     let w = m.walk;
-    let d = m.facing;
+    let stand = m.standing();
+    let shoulders = m.heading.shoulders;
+    let hips = m.heading.hips;
     let ledge = m.perch;
     let body = m.cat;
     let loaf = body.loaf;
     let knead = body.knead;
     let press = body.press;
     let nuzzle = body.bunt;
-    let crouch = m.crouch.max(0.77 * m.sniff).max(m.stalk * 0.88);
+    let crouch = m.crouch.max(0.77 * m.sniff).max(m.heading.low * 0.88);
     let q = m.progress(G::Leap);
     let rub = m.progress(G::Rub);
     let wave = m.progress(G::Wave);
@@ -702,6 +761,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
     let tuck_front = beat(q, 0.14, 0.34, 0.43, 0.67).max(0.74 * leap);
     let tuck_hind = beat(q, 0.24, 0.49, 0.61, 0.78);
     let spine = crate::stride::spine(m);
+    let (reach, height, pitch) = neck(m, &spine);
     let bounce = spine.bob;
     let swaying = m.swing * h;
     let lift = (if hat == 6 { 27. } else { 35. }) * leap + 12. * h;
@@ -717,36 +777,22 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         + 0.068 * press
         + 0.1 * body.look
         + 0.06 * yawn
-        + 0.035 * breath
-        + 0.048 * m.gaze.0
-        + w * d
-            * (0.023 * m.stride.sin() * m.travel
-                + 0.065 * m.run
-                + 0.18 * m.pitch
-                + 0.055 * m.slope
-                + 0.07 * m.stalk
-                + 0.18 * m.sniff)
+        + (1. - stand) * (0.035 * breath + 0.048 * m.gaze.0)
+        + pitch
         - 0.19 * rest
         + 0.1 * swaying
         - 0.045 * ledge
-        + 0.065 * m.sniff;
-    let chest = (26. + spine.length * 0.47) * w * d - 20. * fold - 9. * stretch
+        + 0.065 * m.sniff * (1. - w);
+    let chest = (26. + spine.length * 0.47) * shoulders - 20. * fold - 9. * stretch
         + 4. * press
         + 6. * nuzzle
         + pose.chest_shift();
-    let bx = -4. * (paw + body.ready) + 13. * lean + (-4. + 1.55 * m.wiggle) * w * d + 22. * fold
+    let bx = -4. * (paw + body.ready) + 13. * lean + (-4. + 1.55 * m.wiggle) * hips + 22. * fold
         - 10. * swaying
         + 2.8 * press;
     let (scratch_x, scratch_y) = pose.head_offset();
-    let hx = chest - 5. * paw
-        + 5. * body.ready
-        + 10. * body.peek
-        + scratch_x
-        + 16. * m.glance
-        + 2.6 * m.load * w * d
-        + (24. + 3. * m.stalk) * d * w
-        - 4. * fold
-        + 2.5 * m.gaze.0
+    let hx = chest - 5. * paw + 5. * body.ready + 10. * body.peek + scratch_x + reach - 4. * fold
+        + (2.5 - 1.7 * stand) * m.gaze.0
         + 19. * nuzzle
         + 6. * body.look
         + 5. * body.wash
@@ -760,7 +806,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         - 3. * paw
         + 49. * fold
         - 12. * h
-        + 12. * w
+        + height
         + 10. * knead
         + 3. * press.abs()
         + body.sniff * 11.
@@ -770,16 +816,11 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         - body.wipe * 7.
         + 2. * nuzzle.abs()
         + (13. - 5. * m.impact) * squash
-        + breath * 1.45
-        + bounce * 0.5
-        + spine.shoulder * 0.5
+        + breath * (1.45 - 1.04 * stand)
         - 4. * yawn
         + 4. * pet
         + 7. * bite
-        + (2. + 2.8 * spine.arch) * w * m.run
-        + 18. * crouch
-        + 6. * m.stalk
-        + 9. * m.pitch;
+        + 13. * m.sniff;
     c.start(x, y, z);
     // Leave room behind the hips for a horizontal tail at a gallop.
     c.at(crate::stride::shift(m), 0.);
@@ -801,7 +842,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         }
     }
     c.at(0., -lift);
-    let hip_y = -42. - 13. * m.pivot * (1. - w) - 4. * m.rear_lift() + 3.5 * m.load * w
+    let hip_y = -42. - 17. * m.pivot * (1. - w) - 4. * m.rear_lift() + 3.5 * m.load * w
         - h * 13.
         - w * 20.
         - stretch * 14.
@@ -810,7 +851,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         + spine.hip
         - m.pitch * 10.
         + 6. * crouch
-        + 6. * m.stalk
+        + 6. * m.heading.low
         - m.wiggle.abs() * 2.;
     let shoulder_y = -58. - 4. * m.load * w
         + 4. * m.impact * squash
@@ -829,7 +870,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         c.restore()
     }
     let legs = moving_legs(m, hip_y, shoulder_y, spine.length);
-    let stepping = w > 0.001 && rest < 0.25 && h < 0.35;
+    let stepping = stand > 0.001 && rest < 0.25 && h < 0.35;
     let lifted_hind = (!stepping && pose.lift > 0.001 && h < 0.2)
         .then(|| crate::scratch::HindLeg::solve(pose, (hx, hy), tilt));
     if stepping {
@@ -886,15 +927,15 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         c.save();
         c.at(
             bx,
-            hip_y - 20. * lean.abs() + 5. * wrap + 0.45 * w * (shoulder_y - hip_y),
+            hip_y - 20. * lean.abs() + 5. * wrap + 0.45 * stand * (shoulder_y - hip_y),
         );
-        c.rotate(d * w * (shoulder_y - hip_y) / 85.);
+        c.rotate(mix(hips, shoulders, 0.5) * (shoulder_y - hip_y) / 85.);
         c.scale(
             1. + 0.21 * w + 0.17 * fold - 0.21 * h + 0.015 * spine.length,
             1. + 0.16 * lean.abs() + 0.12 * h - 0.15 * fold + 0.018 * breath
-                - 0.27 * w
+                - 0.27 * stand
                 - 0.045 * m.run * w
-                - 0.07 * m.stalk
+                - 0.07 * m.heading.low
                 + 0.035 * spine.arch,
         );
     };
@@ -940,7 +981,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         c.restore()
     }
     c.oval(
-        18. * w * d - 14. * fold - 20. * lean,
+        18. * shoulders - 14. * fold - 20. * lean,
         10.,
         37. - 5. * pose.lift,
         36.,
@@ -1108,11 +1149,11 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
     if fold < 0.65 {
         c.save();
         c.at(
-            hx - 14. * d * w + 7. * lean,
-            hy + 35. - 3. * w + 7. * pose.lift,
+            hx - 14. * m.heading.head + 7. * lean,
+            hy + 35. - 7. * stand + 7. * pose.lift,
         );
         c.rotate(0.18 * lean);
-        c.scale(1. - 0.31 * w - 0.15 * lean.abs(), 1. - 0.18 * w);
+        c.scale(1. - 0.31 * stand - 0.15 * lean.abs(), 1. - 0.18 * stand);
         c.path(-42., -4.);
         c.curve(-50., 28., 49., 28., 42., -4.);
         c.close();
@@ -1123,10 +1164,10 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         c.stroke(0x99f2c9, 1.6);
         bell(
             c,
-            d * 10. * w - 3. * lean,
+            shoulders * 10. - 3. * lean,
             16.,
             0.09 * (t * 3.).sin() + 0.28 * w * m.stride.sin() + m.pitch * 0.4 + swaying * 0.36
-                - 0.24 * m.load * d * w,
+                - 0.24 * m.load * shoulders,
         );
         c.restore();
     }
@@ -1158,7 +1199,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
     sill(false);
     c.start(hx, hy, 1.);
     let (sx, sy) = pose.head_scale();
-    c.scale(sx - 0.29 * w, sy - 0.16 * w);
+    c.scale(sx - 0.22 * stand, sy - 0.23 * stand);
     c.rotate(tilt);
     let joy = pet
         .max(clean)
@@ -1171,9 +1212,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         m,
         hat,
         Expression {
-            yaw: m.glance * 0.45 + w * d * 0.85 + 0.28 * m.gaze.0 - 0.3 * fold
-                + body.look * 0.57
-                + 0.27 * nuzzle,
+            yaw: (0.28 - 0.18 * stand) * m.gaze.0 - 0.3 * fold + body.look * 0.57 + 0.27 * nuzzle,
             joy,
             yawn,
             nuzzle: pet * 3. + body.sniff * 4.,
@@ -1185,7 +1224,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
                 .max(h)
                 .max(leap)
                 .max(m.run * w * 0.8)
-                .max(m.stalk)
+                .max(m.heading.low)
                 .max(m.pounce),
         },
     );
@@ -1267,6 +1306,33 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
 mod tests {
     use super::*;
     #[test]
+    fn neck_absorbs_the_stride_and_stays_low_on_the_hunt() {
+        let sample = |speed: f64, stalk: f64| {
+            let mut m = Motion::default();
+            m.stalk = stalk;
+            let mut height = (f64::INFINITY, f64::NEG_INFINITY);
+            let mut reach = 0.;
+            for i in 0..240 {
+                m.step(1. / 120., false, false, Some((1., 0.)));
+                m.drive(1. / 120., speed, 0., speed / 120.);
+                if i >= 120 {
+                    let (x, y, tilt) = neck(&m, &crate::stride::spine(&m));
+                    height = (height.0.min(y), height.1.max(y));
+                    reach += x / 120.;
+                    assert!(tilt.abs() < 0.09);
+                }
+            }
+            (height.0, height.1, reach)
+        };
+        let walk = sample(103., 0.);
+        let run = sample(365., 0.);
+        let stalk = sample(51., 1.);
+        assert!(walk.1 - walk.0 > 1. && walk.1 - walk.0 < 4.);
+        assert!(run.2 > walk.2 + 2. && run.1 - run.0 < 6.);
+        assert!(stalk.0 > run.1 + 8. && stalk.1 - stalk.0 < 0.5);
+    }
+
+    #[test]
     fn rendered_contacts_are_stationary_in_both_axes() {
         // Check final pad centres, including integer GTK window placement,
         // body translation/scale, gait changes and diagonal pursuit.
@@ -1327,6 +1393,35 @@ mod tests {
         }
     }
     #[test]
+    fn reversing_with_a_low_tail_stays_inside_canvas() {
+        use crate::behavior::{Brain, Field, Point};
+        let f = Field {
+            left: 124.,
+            right: 1156.,
+            top: 230.,
+            bottom: 882.,
+            scale: 1.,
+        };
+        let c = Canvas::new(248, 248);
+        let dt = 1. / 60.;
+        let mut b = Brain::new(Point::new(640., 600.), 27);
+        let mut m = Motion::default();
+        for i in 0..240 {
+            let dir = if (60..130).contains(&i) || i >= 180 {
+                -1.
+            } else {
+                1.
+            };
+            let goal = Point::new(640. + 510. * dir, 600.);
+            m.step(dt, false, false, Some((dir, 1.)));
+            m.stalk = beat(i as f64, 89., 110., 160., 175.);
+            b.approach(goal, mix(365., 51., m.stalk), dt, f, &mut m);
+            c.clear();
+            cat(&c, 124., 230., 1., &m, 6);
+            assert!(c.edge_is_clear(), "clipped on frame {i}");
+        }
+    }
+    #[test]
     fn sprint_and_pounce_stay_inside_canvas() {
         let c = Canvas::new(248, 248);
         let mut m = Motion::default();
@@ -1380,9 +1475,10 @@ mod tests {
                         m.held = 1.
                     }
                     _ => {
-                        m.walk = 1.;
-                        m.stride = q * TAU;
-                        m.facing = if i % 4 == 2 { -1. } else { 1. };
+                        let dir = if i % 4 == 2 { -1. } else { 1. };
+                        for _ in 0..(60 + 2 * j) {
+                            m.drive(1. / 60., 84. * dir, 0., 84. / 60.);
+                        }
                     }
                 }
                 c.clear();
