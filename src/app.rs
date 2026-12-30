@@ -57,7 +57,7 @@ pub struct App {
     pub hunt: Option<Hunt>,
     last_pet: Option<f64>,
     rng: Rng,
-    pub tasks_open: bool,
+    pub panel_open: bool,
     pub follow: bool,
     pub perch_request: bool,
     pub attention: Option<(f64, f64)>,
@@ -68,6 +68,7 @@ impl App {
         // Old releases persisted an easily mistyped single-key toggle.
         pet.top = true;
         let mut motion = Motion::default();
+        motion.look = pet.look;
         if pet.sleeping {
             motion.rest = 1.
         }
@@ -87,7 +88,7 @@ impl App {
             hunt: None,
             last_pet: None,
             rng: Rng(now),
-            tasks_open: false,
+            panel_open: false,
             follow: false,
             perch_request: false,
             attention: None,
@@ -149,7 +150,7 @@ impl App {
                 )
             }),
         );
-        if self.tasks_open {
+        if self.panel_open {
             if let Some(h) = self.hunt.as_mut() {
                 h.end += dt;
             }
@@ -316,7 +317,7 @@ impl App {
                 self.pet.size = (self.pet.size as i32 + delta).clamp(0, 2) as usize
             }
             Action::Tasks => {
-                self.tasks_open = !self.tasks_open;
+                self.panel_open = !self.panel_open;
                 self.last_pet = None;
             }
             Action::Quit => self.quit = true,
@@ -327,7 +328,7 @@ impl App {
         if button == 3 {
             return Some(Action::Tasks);
         }
-        if self.tasks_open {
+        if self.panel_open {
             return None;
         }
         if self.game.is_some() || self.hunt.is_some() {
@@ -351,12 +352,12 @@ impl App {
     pub fn key(&self, k: u32, ctrl: bool) -> Option<Action> {
         let ch = char::from_u32(k)?.to_ascii_lowercase();
         if ctrl {
-            if ch == 'w' && self.tasks_open {
+            if ch == 'w' && self.panel_open {
                 return Some(Action::Tasks);
             }
             return (ch == 'q').then_some(Action::Quit);
         }
-        if self.tasks_open {
+        if self.panel_open {
             return (k == 0xff1b).then_some(Action::Tasks);
         }
         if k == 0xff1b {
@@ -436,9 +437,9 @@ mod tests {
         let mut a = App::new(p, 0);
         let original = a.dimensions();
         for button in [1, 1, 2, 3, 3, 1, 3, 3] {
-            let open = a.tasks_open;
+            let open = a.panel_open;
             a.hit(a.button(button).unwrap());
-            assert_eq!(a.tasks_open, open ^ (button == 3));
+            assert_eq!(a.panel_open, open ^ (button == 3));
             assert!(!a.pet.sleeping);
             a.tick(0.1, 0, 1);
             assert_eq!(a.dimensions(), original);

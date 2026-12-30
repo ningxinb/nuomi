@@ -4,6 +4,8 @@ use super::*;
 pub(crate) mod api;
 #[path = "notify.rs"]
 mod notify;
+#[path = "win32/panel.rs"]
+pub(crate) mod panel;
 use api::*;
 use std::{
     mem::{size_of, zeroed},
@@ -269,7 +271,7 @@ impl Desktop {
         }
     }
     pub(super) fn keep_above(&mut self, force: bool) {
-        if self.app.tasks_open || (!force && self.app.motion.t < self.layer_at) {
+        if self.app.panel_open || (!force && self.app.motion.t < self.layer_at) {
             return;
         }
         self.layer_at = self.app.motion.t + 0.85;
@@ -288,6 +290,7 @@ impl Desktop {
 fn key(v: usize) -> u32 {
     match v {
         0x1b => 0xff1b,
+        0xbc => 44,
         0x25 => 0xff51,
         0x27 => 0xff53,
         0x70..=0x75 => 0xffbe + (v - 0x70) as u32,
@@ -438,7 +441,10 @@ pub fn run() -> io::Result<()> {
                     enqueue(Input::Close);
                     break;
                 }
-                if host.app.tasks_open && host.tasks.as_ref().is_some_and(|n| n.route(&mut msg)) {
+                if host.app.panel_open
+                    && (host.settings.as_ref().is_some_and(|s| s.route(&mut msg))
+                        || host.tasks.as_ref().is_some_and(|n| n.route(&mut msg)))
+                {
                     continue;
                 }
                 TranslateMessage(&msg);

@@ -1,6 +1,6 @@
 # 糯米 Nuomi · 无边框桌宠
 
-一只用 Rust 绘制的小橘猫。它会跟着鼠标潜伏、扑跳，找个窗沿趴下，偶尔还会坐下来挠挠耳朵。右键可以打开本地待办清单。
+一只用 Rust 绘制的桌面猫咪。它会跟着鼠标潜伏、扑跳，找个窗沿趴下，偶尔还会坐下来挠挠耳朵。右键可以打开本地待办清单。
 
 ## 下载运行
 
@@ -11,9 +11,19 @@
 
 [所有版本](https://github.com/ningxinb/nuomi/releases) · [SHA-256 校验值](https://github.com/ningxinb/nuomi/releases/latest/download/SHA256SUMS.txt)
 
-[v7.7.2 更新说明](https://github.com/ningxinb/nuomi/releases/tag/v7.7.2) · [观看转身演示](preview/turn.mp4) · [查看潜伏姿态](preview/stalk.png)
+[v7.8.0 更新说明](https://github.com/ningxinb/nuomi/releases/tag/v7.8.0) · [查看 24 种外观](preview/breeds.png) · [对比两端待办窗口](preview/tasks-platforms.png) · [观看转身演示](preview/turn.mp4) · [查看潜伏姿态](preview/stalk.png)
 
 **第一次见面**　轻点糯米，按 **C** 让它跟随鼠标，再按一次恢复自主活动。按 **E** 跳上附近的窗沿，按 **H** 挠耳朵，按 **1** 至 **4** 玩小游戏。**右键**管理待办，**Esc** 收起。点一下猫咪，再按 **Ctrl + Q** 保存并退出。
+
+## 猫咪外观
+
+从 v7.8.0 起，点击系统托盘里的猫咪图标，选择 **设置**。也可以先点一下桌面上的猫咪，再按 **Ctrl + ,** 打开外观设置。
+
+![选择蓝灰色的布偶猫，桌面上的糯米同步预览](preview/settings.png)
+
+中华田园猫、英国短毛猫、暹罗猫和布偶猫都可以搭配蜜橘、蓝灰、雪白、奶杏、可可或墨黑毛色。[查看全部 24 种搭配](preview/breeds.png)
+
+选中品种或毛色后，桌面上的糯米会同步预览。点 **保存** 后，下次启动仍会保留。点 **取消** 或按 **Esc** 可以放弃这次修改。要换回最初的小橘猫，点 **恢复默认**，再点 **保存**。更换外观会保留配饰、养成进度和待办。
 
 ## 托盘与退出
 
@@ -87,11 +97,13 @@ Linux 优先使用 AppIndicator，支持 Ayatana AppIndicator 3 和 AppIndicator
 
 ## 右键待办清单
 
-![Linux 待办清单示例，使用测试存档](preview/tasks.png)
+![相同测试数据下的待办清单，左侧为 Linux，右侧为在 Wine 中运行的 Windows 版](preview/tasks-platforms.png)
+
+左侧为 Linux，右侧为在 Wine 中运行的 Windows 版。两个平台都能直接在每条待办上操作。
 
 - 右键点击糯米，输入内容后按 **回车** 或点 **添加**。每条最多 300 个字符，可使用中文输入法。
-- **Linux** 点文字或铅笔编辑，点左侧圆圈切换完成状态，点垃圾桶删除。
-- **Windows** 双击一条待办即可编辑。选中一条后按 **空格** 切换完成状态，按 **Delete** 删除，也可以使用清单下方的按钮。
+- 点文字或铅笔编辑，点左侧圆圈切换完成状态，点垃圾桶删除。
+- Windows 版每次显示最多四条，可以滚动鼠标滚轮查看更多。用 **Tab** 将焦点移到某一条上，按 **空格** 切换完成状态，按 **Delete** 删除。
 - 按 **回车** 或点 **保存** 确认编辑。点 **取消** 放弃修改。编辑前输入的草稿会在编辑结束后恢复。完成项排在后面，**撤销删除** 可以找回本次运行中最后删除的一条。
 - 点右上角 **收起 ×**、点清单外面、点糯米、切到别的窗口，或按 **Esc** 或 **Ctrl + W** 即可收起。正在选字时，输入法可以先处理 Esc。打开清单期间小游戏暂停，专注计时继续。
 - 收起后再次右键糯米，可以在原位置继续输入或编辑。草稿只在本次运行中保留，退出程序前请按 **回车** 提交。
@@ -103,6 +115,7 @@ Linux 优先使用 AppIndicator，支持 Ayatana AppIndicator 3 和 AppIndicator
 
 | 按键 | 效果 |
 |---|---|
+| Ctrl + , | 打开外观设置 |
 | F / W / P / S | 喂食、洗澡、逗毛线球、睡觉或叫醒 |
 | A / G / Z / V / J | 招手、洗脸、打哈欠、伸懒腰、跳跃 |
 | H | 用光标所在一侧的后爪挠耳。睡觉、专注、跳跃、趴窗沿和游戏时不触发 |
@@ -178,15 +191,16 @@ BINARY=target/release/nuomi timeout 36 tests/instinct.sh
 BINARY=target/release/nuomi timeout 36 tests/encounters.sh
 BINARY=target/release/nuomi timeout 36 tests/acrobatics.sh
 BINARY=target/release/nuomi timeout 36 tests/tasks.sh
+BINARY=target/release/nuomi timeout 36 tests/settings.sh
 BINARY=target/release/nuomi timeout 36 tests/layer.sh
 BINARY=target/release/nuomi timeout 36 tests/behavior.sh
 BINARY=target/release/nuomi timeout 36 tests/desktop.sh
 ```
 
-安装 Ayatana AppIndicator 3、Xvfb、xauth、dbus-run-session、python3-dbus 和 python3-gi 后，运行 `BINARY=target/release/nuomi python3 tests/indicator.py` 可在独立会话里检查托盘图标、菜单、打开待办和保存退出。
+安装 Ayatana AppIndicator 3、Xvfb、xauth、dbus-run-session、python3-dbus 和 python3-gi 后，运行 `BINARY=target/release/nuomi python3 tests/indicator.py` 可在独立会话里检查托盘图标、菜单、外观设置、待办和保存退出。
 
 安装 Python 3、Xvfb、xauth、xdotool 和 xwininfo 后，运行 `python3 tests/resources.py ./target/release/nuomi` 可在临时桌面和独立存档上测试资源占用。也可给出多个程序路径，按顺序比较。各阶段覆盖静坐、挠耳、睡眠、跟随、折返和收起清单后的状态。脚本通过 `NUOMI_TRACE_FRAMES` 打开测试计数，只统计 GTK 实际绘制的新动画帧，排除移动窗口引发的重复绘制。老版本未提供计数时帧率显示为 `n/a`。CPU 百分比以一个逻辑核心为 100%，RSS 包含共享页，PSS 按比例分摊共享页。`writes/s` 统计进程的写入系统调用，包含显示通信，扣除测试计数。实际占用会随硬件、显示环境和动作而变化。
 
 日常习惯、需求判断和肢体信号见 `src/instinct.rs`，移动决策和跳跃轨迹见 `src/behavior.rs`，可用窗沿检测见 `src/windows.rs`。动作和步态见 `src/motion.rs` 与 `src/stride.rs`，猫咪绘制见 `src/kitten.rs`，实时光栅化见 `src/raster.rs`，共用桌面逻辑见 `src/desktop.rs`，平台窗口和鼠标穿透分别见 `src/desktop/linux.rs`、`src/desktop/win32.rs`。
 
-Linux 待办清单见 `src/notebook.rs` 和 `src/notebook.css`，Windows 待办清单见 `src/desktop/notes.rs`，共用存储逻辑见 `src/tasks.rs`。
+品种与毛色见 `src/appearance.rs`，共用外观设置布局见 `src/settings.rs`。Linux 待办清单见 `src/notebook.rs` 和 `src/notebook.css`，Windows 面板和待办清单见 `src/desktop/win32/panel.rs` 和 `src/desktop/notes.rs`，共用存储逻辑见 `src/tasks.rs`。

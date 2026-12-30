@@ -256,3 +256,27 @@ fn profile_sheet() {
     }
     c.png(&format!("{dir}/profile.png"));
 }
+
+#[test]
+#[ignore = "export coat and breed samples to NUOMI_FRAMES"]
+fn breeds() {
+    use crate::appearance::{Appearance, BREEDS, COLORS};
+    let dir = std::env::var("NUOMI_FRAMES").unwrap();
+    let c = Canvas::new(1260, 800);
+    c.rect(0., 0., 1260., 800., 0., 0xdfeee9);
+    for breed in 0..BREEDS.len() {
+        for color in 0..COLORS.len() {
+            let mut m = Motion::default();
+            m.look = Appearance::new(breed, color);
+            kitten::cat(
+                &c,
+                95. + 210. * color as f64,
+                180. + 200. * breed as f64,
+                0.91,
+                &m,
+                1,
+            );
+        }
+    }
+    c.png(&format!("{dir}/breeds.png"));
+}

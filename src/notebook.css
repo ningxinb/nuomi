@@ -45,3 +45,10 @@
 #notebook #note { color: #71665c; }
 #notebook button#exit { font-size: 13px; padding: 0 5px; color: #785e50; }
 #notebook button#exit:hover { color: #9c432b; background-color: #f9e6dc; }
+#notebook button#choice {
+  background: transparent; border-radius: 11px; min-height: 0; min-width: 0;
+  outline: none; padding: 0; margin: 0;
+}
+#notebook button#choice:hover { background-color: rgba(50,118,104,.08); }
+#notebook button#choice:active { background-color: rgba(50,118,104,.16); }
+#notebook button#choice:focus { outline: 1px dashed #457e72; outline-offset: -3px; }

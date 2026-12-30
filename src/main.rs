@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod app;
+mod appearance;
 mod art;
 mod behavior;
 mod desktop;
@@ -13,6 +14,7 @@ mod notebook;
 mod pet;
 mod raster;
 mod scratch;
+mod settings;
 #[cfg(test)]
 mod showcase;
 mod stride;

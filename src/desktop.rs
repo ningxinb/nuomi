@@ -8,9 +8,9 @@ use crate::{
     behavior::{self, Brain, Field, Ledge, Point},
     draw::{Canvas, Ptr},
     instinct::{Cue, Needs},
-    notebook::{self, Notebook},
+    notebook::{self, Notebook, Preferences},
     pet::{self, Pet},
-    ui,
+    settings, ui,
     windows::Scanner,
 };
 pub use platform::run;
@@ -69,6 +69,7 @@ enum Input {
     Blur,
     Key(u32, bool, bool),
     OpenTasks,
+    OpenSettings,
     #[cfg(windows)]
     Close,
 }
@@ -89,6 +90,7 @@ struct Desktop {
     #[cfg(windows)]
     bitmap: platform::Bitmap,
     tasks: Option<Notebook>,
+    settings: Option<Preferences>,
     press: Option<Press>,
     pos: (i32, i32),
     path: PathBuf,
@@ -170,6 +172,7 @@ impl Desktop {
             #[cfg(unix)]
             custom_input: false,
             tasks: None,
+            settings: None,
             press: None,
             pos,
             path,
@@ -264,26 +267,20 @@ impl Desktop {
             routine.cancel()
         }
         if action == Action::Tasks {
-            if self.app.tasks_open {
+            if self.app.panel_open {
                 if self.tasks.is_none() {
                     self.tasks =
                         unsafe { Notebook::new(self.win, self.path.with_file_name("todos.txt")) };
                 }
+                let (x, y) = self.panel_position(notebook::WIDTH, notebook::HEIGHT);
                 let Some(panel) = self.tasks.as_mut() else {
-                    self.app.tasks_open = false;
+                    self.app.panel_open = false;
                     return;
                 };
-                let (w, h) = self.app.dimensions();
-                let x = if self.pos.0 + w + notebook::WIDTH <= self.work.x + self.work.w {
-                    self.pos.0 + w
-                } else {
-                    self.pos.0 - notebook::WIDTH
-                };
-                let (x, y) = self.work.contain(
-                    (x, self.pos.1 + h - notebook::HEIGHT),
-                    (notebook::WIDTH, notebook::HEIGHT),
-                );
-                panel.open(x, y);
+                panel.open(x, y, self.app.pet.look);
+            } else if self.settings.take().is_some() {
+                self.app.motion.look = self.app.pet.look;
+                self.keep_above(true);
             } else if let Some(panel) = &mut self.tasks {
                 panel.hide();
                 self.scan_at = 0.;
@@ -304,6 +301,56 @@ impl Desktop {
         }
         self.sync_size();
     }
+    fn panel_position(&self, width: i32, height: i32) -> (i32, i32) {
+        let (w, h) = self.app.dimensions();
+        let x = if self.pos.0 + w + width <= self.work.x + self.work.w {
+            self.pos.0 + w
+        } else {
+            self.pos.0 - width
+        };
+        self.work
+            .contain((x, self.pos.1 + h - height), (width, height))
+    }
+    fn open_settings(&mut self) {
+        if self.app.panel_open {
+            self.action(Action::Tasks);
+        }
+        let (x, y) = self.panel_position(settings::WIDTH, settings::HEIGHT);
+        let sheet = settings::render(self.app.pet.look, self.app.pet.hat, false);
+        self.settings = unsafe { Preferences::new(self.win, x, y, &sheet) };
+        self.app.panel_open = self.settings.is_some();
+        self.press = None;
+    }
+    fn update_settings(&mut self) {
+        let events = self.settings.as_mut().unwrap().events();
+        for id in events {
+            let mut error = false;
+            match id {
+                settings::CANCEL => {
+                    self.action(Action::Tasks);
+                    return;
+                }
+                settings::SAVE => {
+                    // Only commit the preview once the complete profile is on disk.
+                    let previous = self.app.pet.look;
+                    self.app.pet.look = self.app.motion.look;
+                    self.save();
+                    if !self.save_failed {
+                        self.action(Action::Tasks);
+                        return;
+                    }
+                    self.app.pet.look = previous;
+                    error = true;
+                }
+                _ => settings::choose(&mut self.app.motion.look, id),
+            }
+            self.settings.as_mut().unwrap().refresh(&settings::render(
+                self.app.motion.look,
+                self.app.pet.hat,
+                error,
+            ));
+        }
+    }
     fn handle(&mut self, e: Input) {
         match e {
             Input::Pointer {
@@ -316,7 +363,7 @@ impl Desktop {
                 self.app.mouse = (x / scale, y / scale);
                 self.app.hovered = true;
                 if kind == 1 {
-                    if self.app.tasks_open {
+                    if self.app.panel_open {
                         // The first click on the cat only dismisses the editor.
                         self.press = None;
                         self.action(Action::Tasks);
@@ -372,8 +419,12 @@ impl Desktop {
                 self.app.left = false;
                 self.app.right = false;
             }
+            Input::OpenSettings | Input::Key(44, true, true) => self.open_settings(),
             Input::OpenTasks => {
-                if !self.app.tasks_open {
+                if self.settings.is_some() {
+                    self.action(Action::Tasks);
+                }
+                if !self.app.panel_open {
                     self.action(Action::Tasks);
                 }
             }
@@ -432,8 +483,8 @@ impl Desktop {
         }
         // Use a single most recent pointer sample. It is never written to the save file.
         let input = behavior::Input {
-            enabled: self.app.pet.walk && !self.app.tasks_open && self.press.is_none(),
-            follow: self.app.follow && !self.app.tasks_open,
+            enabled: self.app.pet.walk && !self.app.panel_open && self.press.is_none(),
+            follow: self.app.follow && !self.app.panel_open,
             hovered: self.app.hovered,
             blocked: blocked || self.app.motion.gesture.is_some() && !self.brain.seated(),
             request,
@@ -486,7 +537,10 @@ impl Desktop {
     }
     fn state(&self) -> &'static str {
         use crate::motion::Gesture::*;
-        if self.app.tasks_open {
+        if self.settings.is_some() {
+            return "挑选新外观";
+        }
+        if self.app.panel_open {
             return "陪你整理待办";
         }
         if self.app.drag {
@@ -551,7 +605,7 @@ impl Desktop {
         if now != self.app.now {
             (self.day, self.hour) = calendar()
         }
-        let track = !self.app.tasks_open
+        let track = !self.app.panel_open
             && if self.app.game.is_some() {
                 !self.app.paused
             } else {
@@ -575,7 +629,9 @@ impl Desktop {
         for e in events {
             self.handle(e)
         }
-        if self.app.tasks_open && self.tasks.as_mut().is_some_and(|n| !n.update()) {
+        if self.settings.is_some() {
+            self.update_settings();
+        } else if self.app.panel_open && self.tasks.as_mut().is_some_and(|n| !n.update()) {
             self.action(Action::Tasks);
         }
         self.behavior(dt, cursor);

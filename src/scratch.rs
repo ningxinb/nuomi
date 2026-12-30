@@ -190,14 +190,14 @@ impl HindLeg {
         self.side
     }
 
-    pub fn behind_body(&self, c: &Canvas) {
+    pub fn behind_body(&self, c: &Canvas, look: crate::appearance::Appearance) {
         if self.lift < Self::CLEAR {
-            self.foot(c);
+            self.foot(c, look);
         }
     }
 
     // Rounded, striped thigh behind the raised foot.
-    pub fn haunch(&self, c: &Canvas) {
+    pub fn haunch(&self, c: &Canvas, look: crate::appearance::Appearance) {
         let (x, y) = self.knee;
         let (hx, hy) = self.heel;
         c.layer(smooth((self.lift - 0.20) / 0.42), || {
@@ -209,16 +209,18 @@ impl HindLeg {
                 c.curve(hx + 3., hy + 16., 73., -9., 78., -36.);
             };
             edge();
-            c.grad(y - 12., -y + 5., 0xffbe66, 0xf29043);
+            c.grad(y - 12., -y + 5., look.fur().light, look.leg());
             c.fill();
             c.save();
             edge();
             c.clip();
-            for (u, v) in [(x + 6., y - 14.), (x + 19., y - 14.), (x + 30., y - 8.)] {
-                c.path(u, v);
-                c.curve(u + 6., v + 16., u - 4., v + 23., u - 3., v + 35.);
-                c.curve(u + 6., v + 26., u + 14., v + 12., u + 11., v);
-                c.paint(0xdd6c32);
+            if look.tabby() {
+                for (u, v) in [(x + 6., y - 14.), (x + 19., y - 14.), (x + 30., y - 8.)] {
+                    c.path(u, v);
+                    c.curve(u + 6., v + 16., u - 4., v + 23., u - 3., v + 35.);
+                    c.curve(u + 6., v + 26., u + 14., v + 12., u + 11., v);
+                    c.paint(look.fur().mark);
+                }
             }
             c.restore();
             c.path(76., -48.);
@@ -228,18 +230,18 @@ impl HindLeg {
         });
     }
 
-    pub fn raised_foot(&self, c: &Canvas) {
+    pub fn raised_foot(&self, c: &Canvas, look: crate::appearance::Appearance) {
         c.save();
         if self.lift < Self::CLEAR {
             let r = 58. * smooth(self.lift / Self::CLEAR);
             c.oval(self.side * 67., -7., r, r);
             c.clip();
         }
-        self.foot(c);
+        self.foot(c, look);
         c.restore();
     }
 
-    fn foot(&self, c: &Canvas) {
+    fn foot(&self, c: &Canvas, look: crate::appearance::Appearance) {
         let (x, y) = self.tip;
         let dx = self.heel.0 - x;
         let dy = self.heel.1 - y;
@@ -269,7 +271,7 @@ impl HindLeg {
         c.fill();
         c.restore();
         shape();
-        c.grad(0., len, 0xfffbf1, 0xffcb87);
+        c.grad(0., len, 0xfffbf1, look.fur().light);
         c.fill();
         c.save();
         shape();
@@ -277,7 +279,7 @@ impl HindLeg {
         c.path(-17., 15.);
         c.curve(-7., 30., -7., len - 4., 8., len + 6.);
         c.to(-17., len + 12.);
-        c.paint(0xf3b26a);
+        c.paint(look.leg());
         c.restore();
         shape();
         c.stroke(LINE, 2.8);

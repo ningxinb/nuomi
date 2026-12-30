@@ -268,7 +268,7 @@ impl Desktop {
         // transient editor alone, and avoid restacking when the WM already
         // advertises ABOVE. Unmanaged desktops need an occasional raise.
         const GDK_WINDOW_STATE_ABOVE: u32 = 1 << 5;
-        if self.app.tasks_open || !force && self.app.motion.t < self.layer_at {
+        if self.app.panel_open || !force && self.app.motion.t < self.layer_at {
             return;
         }
         self.layer_at = self.app.motion.t + 0.85;

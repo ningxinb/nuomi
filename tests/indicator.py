@@ -60,8 +60,10 @@ def run(root):
         choices = {node[1]["label"]: node[0] for node in layout[2]}
         def click(label):
             menu.Event(choices[label], "clicked", dbus.Int32(0, variant_level=1), dbus.UInt32(0))
-        click("待办清单")
         lock = root / "nuomi/pet.lock"
+        click("设置")
+        wait_for(lambda: "挑选新外观" in lock.read_text())
+        click("待办清单")
         wait_for(lambda: "待办" in lock.read_text())
         click("保存并退出糯米")
         assert pet.wait(timeout=5) == 0

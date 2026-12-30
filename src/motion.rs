@@ -59,6 +59,7 @@ pub struct Heading {
 
 #[derive(Clone)]
 pub struct Motion {
+    pub look: crate::appearance::Appearance,
     pub t: f64,
     pub cat: crate::instinct::Language,
     pub gaze: (f64, f64),
@@ -103,6 +104,7 @@ pub struct Motion {
 impl Default for Motion {
     fn default() -> Self {
         Self {
+            look: Default::default(),
             t: 0.,
             cat: Default::default(),
             gaze: (0., 0.),

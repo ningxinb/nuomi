@@ -346,8 +346,12 @@ impl Limb {
             channel(0) | channel(8) | channel(16)
         };
         let coat = blend(
-            if self.front { 0xfffbf1 } else { 0xffb65d },
-            if self.near { 0xffae59 } else { 0xc97840 },
+            if self.front { 0xfffbf1 } else { m.look.leg() },
+            if self.near {
+                m.look.leg()
+            } else {
+                m.look.fur().point
+            },
         );
         let sock = blend(0xfff9ec, if self.near { 0xfff8e5 } else { 0xf0c99f });
         let plus = if outline { 4.7 } else { 0. };

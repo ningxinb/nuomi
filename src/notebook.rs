@@ -1,9 +1,11 @@
 //! Lazy, undecorated GTK editor. All signal handlers enqueue actions only.
 //! The entry is native for IME composition, selection and clipboard support.
 use crate::{
+    appearance::Appearance,
     draw::{Canvas, Ptr},
     kitten,
     motion::Motion,
+    settings::Sheet,
     tasks::{Change, List},
 };
 use std::{
@@ -14,6 +16,11 @@ use std::{
     time::{Duration, Instant},
 };
 extern "C" {
+    fn gtk_widget_set_focus_on_click(w: Ptr, enabled: i32);
+    fn gtk_window_set_focus(w: Ptr, focus: Ptr);
+    fn gtk_fixed_new() -> Ptr;
+    fn gtk_fixed_put(fixed: Ptr, w: Ptr, x: i32, y: i32);
+    fn gtk_image_set_from_pixbuf(w: Ptr, pix: Ptr);
     fn gtk_window_new(t: i32) -> Ptr;
     fn gtk_window_set_title(w: Ptr, s: *const i8);
     fn gtk_window_set_transient_for(w: Ptr, parent: Ptr);
@@ -211,7 +218,110 @@ extern "C" fn shape(w: Ptr, a: *const Allocation, _: Ptr) {
 }
 pub const WIDTH: i32 = 378;
 pub const HEIGHT: i32 = 384;
+unsafe fn window(parent: Ptr, title: &str, height: i32) -> Ptr {
+    let win = named(gtk_window_new(0), "notebook");
+    gtk_window_set_title(win, cs(title).as_ptr());
+    gtk_window_set_decorated(win, 0);
+    gtk_window_set_resizable(win, 0);
+    gtk_window_set_transient_for(win, parent);
+    gtk_window_set_keep_above(win, 1);
+    gtk_window_set_skip_taskbar_hint(win, 1);
+    gtk_window_set_skip_pager_hint(win, 1);
+    gtk_widget_set_size_request(win, WIDTH, height);
+    static CSS: std::sync::Once = std::sync::Once::new();
+    CSS.call_once(|| {
+        let provider = gtk_css_provider_new();
+        let css = include_str!("notebook.css");
+        gtk_css_provider_load_from_data(
+            provider,
+            css.as_ptr().cast(),
+            css.len() as isize,
+            null_mut(),
+        );
+        gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(win), provider, 800);
+        g_object_unref(provider);
+    });
+    connect(win, "delete-event", delete as *const (), 0);
+    connect(win, "key-press-event", key as *const (), 0);
+    connect(win, "size-allocate", shape as *const (), 0);
+    win
+}
+unsafe fn set_image(widget: Ptr, canvas: &Canvas) {
+    let (w, h) = canvas.size();
+    let pixels = gdk_pixbuf_get_from_surface(canvas.surface(), 0, 0, w, h);
+    gtk_image_set_from_pixbuf(widget, pixels);
+    g_object_unref(pixels);
+}
+
+pub struct Preferences {
+    win: Ptr,
+    picture: Ptr,
+    labels: Vec<Ptr>,
+}
+impl Preferences {
+    pub unsafe fn new(parent: Ptr, x: i32, y: i32, s: &Sheet) -> Option<Self> {
+        QUEUE.with(|q| q.borrow_mut().clear());
+        COMPOSING.with(|c| c.set(false));
+        let win = window(parent, "糯米 · 外观设置", crate::settings::HEIGHT);
+        let fixed = gtk_fixed_new();
+        gtk_container_add(win, fixed);
+        let picture = image(&s.art);
+        gtk_fixed_put(fixed, picture, 0, 0);
+        let mut panel = Self {
+            win,
+            picture,
+            labels: vec![],
+        };
+        for label in &s.labels {
+            let [x, y, w, h] = label.area;
+            let widget = text("", "caption");
+            gtk_label_set_xalign(widget, if label.center { 0.5 } else { 0. });
+            gtk_widget_set_size_request(widget, w, h);
+            gtk_fixed_put(fixed, widget, x, y);
+            panel.labels.push(widget);
+        }
+        for button in &s.buttons {
+            let [x, y, w, h] = button.area;
+            let widget = action(gtk_button_new(), "choice", &button.title, button.id);
+            gtk_widget_set_size_request(widget, w, h);
+            gtk_widget_set_focus_on_click(widget, 0);
+            gtk_fixed_put(fixed, widget, x, y);
+        }
+        panel.refresh(s);
+        gtk_window_move(win, x, y);
+        gtk_widget_show_all(win);
+        gtk_window_present(win);
+        gtk_window_set_focus(win, null_mut());
+        Some(panel)
+    }
+    pub fn events(&self) -> Vec<usize> {
+        QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()))
+    }
+    pub fn refresh(&mut self, s: &Sheet) {
+        unsafe {
+            set_image(self.picture, &s.art);
+            // Only fixed labels from the settings palette are used here.
+            for (widget, label) in self.labels.iter().zip(&s.labels) {
+                let markup = format!(
+                    r##"<span foreground="#{:06x}" size="{}" weight="{}">{}</span>"##,
+                    label.color,
+                    label.px * 768,
+                    if label.bold { "bold" } else { "normal" },
+                    label.text
+                );
+                gtk_label_set_markup(*widget, cs(&markup).as_ptr());
+            }
+        }
+    }
+}
+impl Drop for Preferences {
+    fn drop(&mut self) {
+        unsafe { gtk_widget_destroy(self.win) }
+    }
+}
 pub struct Notebook {
+    face: Ptr,
+    look: Appearance,
     win: Ptr,
     entry: Ptr,
     commit: Ptr,
@@ -237,37 +347,11 @@ impl Notebook {
     // A single top-level and its children live for the GTK main-loop lifetime.
     // Rebuilding rows destroys only widgets whose callbacks carry integer IDs.
     pub unsafe fn new(parent: Ptr, path: PathBuf) -> Option<Self> {
-        let win = named(gtk_window_new(0), "notebook");
-        gtk_window_set_title(win, cs("糯米 · 待办清单").as_ptr());
-        gtk_window_set_decorated(win, 0);
-        gtk_window_set_resizable(win, 0);
-        gtk_window_set_transient_for(win, parent);
-        gtk_window_set_keep_above(win, 1);
-        gtk_window_set_skip_taskbar_hint(win, 1);
-        gtk_window_set_skip_pager_hint(win, 1);
-        gtk_widget_set_size_request(win, WIDTH, HEIGHT);
-        let provider = gtk_css_provider_new();
-        let css = include_str!("notebook.css");
-        gtk_css_provider_load_from_data(
-            provider,
-            css.as_ptr().cast(),
-            css.len() as isize,
-            null_mut(),
-        );
-        gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(win), provider, 800);
-        g_object_unref(provider);
-        connect(win, "delete-event", delete as *const (), 0);
-        connect(win, "key-press-event", key as *const (), 0);
-        connect(win, "size-allocate", shape as *const (), 0);
+        let win = window(parent, "糯米 · 待办清单", HEIGHT);
         let paper = named(gtk_box_new(1, 11), "paper");
         gtk_container_add(win, paper);
         let header = add(paper, gtk_box_new(0, 9), false);
-        let c = Canvas::new(40, 40);
-        c.dot(20., 20., 20., 0xffebce);
-        c.oval(20., 20., 20., 20.);
-        c.clip();
-        kitten::cat(&c, 20., 47., 0.237, &Motion::default(), 1);
-        add(header, image(&c), false);
+        let face = add(header, image(&Canvas::new(40, 40)), false);
         let heading = add(header, text("待办清单", "heading"), true);
         gtk_label_set_xalign(heading, 0.);
         let counter = add(header, text("", "counter"), false);
@@ -341,6 +425,8 @@ impl Notebook {
         let data = List::load(&path);
         let readable = data.is_ok();
         Some(Self {
+            face,
+            look: Appearance::default(),
             win,
             entry,
             commit,
@@ -434,6 +520,7 @@ impl Notebook {
             let c = Canvas::new(124, 86);
             let mut m = Motion::default();
             m.rest = 1.;
+            m.look = self.look;
             kitten::cat(&c, 62., 78., 0.56, &m, 0);
             add(empty, image(&c), false);
             add(empty, text("清单空空，先伸个懒腰吧", "empty"), false);
@@ -486,7 +573,13 @@ impl Notebook {
             gtk_widget_hide(self.undo)
         }
     }
-    pub fn open(&mut self, x: i32, y: i32) {
+    pub fn open(&mut self, x: i32, y: i32, look: Appearance) {
+        self.look = look;
+        unsafe {
+            let badge = Canvas::new(40, 40);
+            crate::settings::badge(&badge, look);
+            set_image(self.face, &badge);
+        }
         QUEUE.with(|q| q.borrow_mut().clear());
         COMPOSING.with(|c| c.set(false));
         self.had_focus = false;

@@ -38,6 +38,10 @@ extern "C" fn tasks(_: Ptr, win: Ptr) {
     unsafe { gtk_window_deiconify(win) };
     enqueue(Input::OpenTasks);
 }
+extern "C" fn preferences(_: Ptr, win: Ptr) {
+    unsafe { gtk_window_deiconify(win) };
+    enqueue(Input::OpenSettings);
+}
 extern "C" fn exit(_: Ptr, _: Ptr) {
     // A minimized GTK window can stop receiving frame callbacks entirely.
     quit();
@@ -82,6 +86,7 @@ impl Tray {
         let menu = g_object_ref_sink(gtk_menu_new());
         for (title, cb) in [
             ("待办清单", tasks as *const ()),
+            ("设置", preferences as *const ()),
             ("保存并退出糯米", exit as *const ()),
         ] {
             let title = CString::new(title).unwrap();

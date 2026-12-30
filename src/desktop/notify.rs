@@ -134,6 +134,7 @@ unsafe fn popup(w: Ptr) {
         return;
     }
     AppendMenuW(menu, 0, 1, wide("待办清单").as_ptr());
+    AppendMenuW(menu, 0, 3, wide("设置").as_ptr());
     AppendMenuW(menu, 0, 2, wide("保存并退出糯米").as_ptr());
     let mut point = Pt::default();
     GetCursorPos(&mut point);
@@ -145,6 +146,7 @@ unsafe fn popup(w: Ptr) {
     match chosen {
         1 => enqueue(Input::OpenTasks),
         2 => enqueue(Input::Close),
+        3 => enqueue(Input::OpenSettings),
         _ => (),
     }
 }

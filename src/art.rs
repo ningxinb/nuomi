@@ -16,7 +16,7 @@ pub fn star(c: &Canvas, x: f64, y: f64, r: f64, k: Color, line: Color) {
     c.outlined(k, line, 2.);
     c.restore()
 }
-fn twinkle(c: &Canvas, x: f64, y: f64, r: f64, k: Color) {
+pub fn twinkle(c: &Canvas, x: f64, y: f64, r: f64, k: Color) {
     c.start(x, y, r);
     c.path(0., -1.);
     c.curve(0.18, -0.22, 0.18, -0.22, 0.8, 0.);

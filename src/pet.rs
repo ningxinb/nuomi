@@ -59,6 +59,7 @@ impl Focus {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pet {
+    pub look: crate::appearance::Appearance,
     pub food: u32,
     pub joy: u32,
     pub clean: u32,
@@ -87,6 +88,7 @@ pub struct Pet {
 impl Pet {
     pub fn new(now: u64, day: u64) -> Self {
         Self {
+            look: Default::default(),
             food: 80,
             joy: 92,
             clean: 85,
@@ -369,6 +371,11 @@ pub fn save_path() -> PathBuf {
 impl Pet {
     fn encode(&self) -> String {
         let mut out = String::from("nuomi-v1\n");
+        out.push_str(&format!(
+            "breed={}\ncoat={}\n",
+            self.look.breed as usize,
+            self.look.color()
+        ));
         macro_rules! write_fields {
             ($($k:ident),*)=>{$(out.push_str(&format!("{}={}\n",stringify!($k),self.$k));)*}
         }
@@ -416,6 +423,8 @@ impl Pet {
         let fields: std::collections::HashMap<_, _> =
             lines.filter_map(|line| line.split_once('=')).collect();
         let mut p = Pet::new(now, day);
+        let choice = |key: &str| fields.get(key).and_then(|v| v.parse().ok()).unwrap_or(0);
+        p.look = crate::appearance::Appearance::new(choice("breed"), choice("coat"));
         macro_rules! read_fields {
             ($($k:ident),*)=>{$(if let Some(n)=fields.get(stringify!($k)).and_then(|s|s.parse().ok()){p.$k=n;})*}
         }
@@ -493,9 +502,18 @@ mod tests {
         assert_eq!(p.souvenir, 7);
     }
     #[test]
+    fn old_or_unknown_appearance_keeps_progress() {
+        for extra in ["", "breed=88\ncoat=-4\n"] {
+            let pet = Pet::decode(&format!("nuomi-v1\nxp=315\n{extra}"), 60, 0).unwrap();
+            assert_eq!(pet.look, Default::default());
+            assert_eq!(pet.xp, 315);
+        }
+    }
+    #[test]
     fn save_round_trip_and_pause() {
         let mut p = Pet::new(60, 0);
         p.pos = Some((-123, 55));
+        p.look = crate::appearance::Appearance::new(3, 1);
         p.start_trip(1, 60);
         p.focus = Some(Focus {
             minutes: 5,

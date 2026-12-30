@@ -1,5 +1,6 @@
 //! Articulated vector kitten. The origin is on the floor, between its front paws.
 use crate::{
+    appearance::{tint, Appearance, Breed},
     art::{self, Icon},
     draw::*,
     motion::{beat, mix, smooth, Gesture as G, Motion},
@@ -7,12 +8,11 @@ use crate::{
 use std::f64::consts::{PI, TAU};
 const CREAM: Color = 0xfffbf1;
 const SOFT: Color = 0xf2d6b9;
-const RUST: Color = 0xdc6c32;
 const COCOA: Color = 0x422731;
 const PINK: Color = 0xff948f;
 
-fn eye(c: &Canvas, x: f64, y: f64, openness: f64, happy: f64, look: (f64, f64), wide: f64) {
-    c.start(x, y, 1.);
+fn eye(c: &Canvas, iris: Color, openness: f64, happy: f64, look: (f64, f64), wide: f64) {
+    c.save();
     let lift = 6. * happy - 4. * (1. - happy);
     if openness < 0.12 {
         c.path(-10., 1.);
@@ -22,7 +22,7 @@ fn eye(c: &Canvas, x: f64, y: f64, openness: f64, happy: f64, look: (f64, f64), 
         let r = 12.6 + wide;
         let h = (15. + wide) * openness;
         c.oval(0., 0., r, h);
-        c.grad(-h, h * 2., 0x382639, 0xcf8143);
+        c.grad(-h, h * 2., 0x382639, iris);
         c.border(COCOA, 2.45);
         c.save();
         c.oval(0., 0., r - 0.6, h - 0.6);
@@ -44,7 +44,7 @@ fn eye(c: &Canvas, x: f64, y: f64, openness: f64, happy: f64, look: (f64, f64), 
 
 // The lids meet in a curved smile. Keep the reflections and pupils round
 // behind the lids throughout the slow closing and reopening of the eyes.
-fn contented_eye(c: &Canvas, shut: f64, gaze: (f64, f64), wide: f64) {
+fn contented_eye(c: &Canvas, iris: Color, shut: f64, gaze: (f64, f64), wide: f64) {
     let open = 1. - smooth(shut);
     let w = 10. + 4. * open;
     let end = 1. - open;
@@ -61,7 +61,7 @@ fn contented_eye(c: &Canvas, shut: f64, gaze: (f64, f64), wide: f64) {
         c.curve(corner, bottom, -corner, bottom, -w, end);
         c.close();
         c.clip();
-        eye(c, 0., 0., 1., 0., gaze, wide);
+        eye(c, iris, 1., 0., gaze, wide);
         c.restore();
     }
     c.layer(smooth((shut - 0.05) / 0.45), || {
@@ -70,36 +70,65 @@ fn contented_eye(c: &Canvas, shut: f64, gaze: (f64, f64), wide: f64) {
     });
 }
 
-fn face_path(c: &Canvas, ears: [f64; 2]) {
+fn face_path(c: &Canvas, breed: Breed, ears: [f64; 2]) {
     let [l, r] = ears;
+    if breed == Breed::British {
+        c.path(-63., -16.);
+        c.curve(-68. - l, -41. + l, -59. - l, -72. + l, -28., -46.);
+        c.curve(-12., -53., 12., -53., 28., -46.);
+        c.curve(59. + r, -72. + r, 68. + r, -41. + r, 63., -16.);
+        c.curve(88., 25., 49., 51., 0., 51.);
+        c.curve(-49., 51., -88., 25., -63., -16.);
+        c.close();
+        return;
+    }
+    let tip = if breed == Breed::Siamese { 8. } else { 0. };
+    let fluff = if breed == Breed::Ragdoll { 6. } else { 0. };
     c.path(-64., -13.);
-    c.curve(-70. - l, -32. + l, -69. - l, -64. + l, -59. - l, -68. + l);
+    c.curve(
+        -70. - l,
+        -32. + l,
+        -69. - l,
+        -64. + l,
+        -59. - l,
+        -68. + l - tip,
+    );
     c.curve(-51. - l, -71. + l, -32., -56., -20., -48.);
     c.curve(-8., -52., 9., -52., 20., -48.);
-    c.curve(33., -58., 51. + r, -71. + r, 59. + r, -68. + r);
+    c.curve(33., -58., 51. + r, -71. + r, 59. + r, -68. + r - tip);
     c.curve(69. + r, -64. + r, 70. + r, -32. + r, 64., -13.);
     c.curve(67., -7., 69., 1., 69., 5.);
-    c.to(74., 8.);
+    c.to(74. + fluff, 8. - fluff);
     c.to(69., 12.);
-    c.to(73., 17.);
+    c.to(73. + fluff, 17. + fluff);
     c.curve(65., 42., 33., 48., 0., 48.);
-    c.curve(-32., 48., -64., 42., -73., 17.);
+    c.curve(-32., 48., -64., 42., -73. - fluff, 17. + fluff);
     c.to(-69., 12.);
-    c.to(-74., 8.);
+    c.to(-74. - fluff, 8. - fluff);
     c.to(-69., 5.);
     c.curve(-69., 1., -67., -7., -64., -13.);
     c.close();
 }
 
-fn paint_fur(c: &Canvas, ears: [f64; 2], x: f64, y: f64, turn: f64) {
-    face_path(c, ears);
-    c.grad(-65., 105., 0xffc368, 0xf68b44);
+fn paint_fur(c: &Canvas, look: Appearance, ears: [f64; 2], x: f64, y: f64, turn: f64) {
+    face_path(c, look.breed, ears);
+    let fur = look.fur();
+    if look.pointed() {
+        c.grad(-67., 80., fur.point, fur.base)
+    } else {
+        c.grad(-65., 105., fur.light, fur.shadow)
+    }
     c.fill();
     c.save();
-    face_path(c, ears);
+    face_path(c, look.breed, ears);
     c.clip();
     for (i, d) in [-1., 1.].into_iter().enumerate() {
-        let a = ears[i];
+        let a = ears[i]
+            + if look.breed == Breed::British {
+                10.
+            } else {
+                0.
+            };
         c.save();
         c.scale(d, 1.);
         // The far ear turns away, while its base stays on the skull.
@@ -129,43 +158,65 @@ fn paint_fur(c: &Canvas, ears: [f64; 2], x: f64, y: f64, turn: f64) {
     }
     // Lit forehead, asymmetric blaze and cream, fur-edged muzzle.
     c.oval(0., 3., 66., 52.);
-    c.grad(-47., 91., 0xffc875, 0xf98643);
+    let (light, shade) = look.body();
+    c.grad(-47., 91., light, shade);
     c.fill();
     c.save();
     c.at(x - 8. * turn, y);
-    c.path(-6., -51.);
-    c.curve(-6., -20., 6., -22., 6., -52.);
-    c.paint(RUST);
-    for d in [-1., 1.] {
-        c.save();
-        c.scale(d, 1.);
-        c.path(13., -52.);
-        c.curve(9., -25., 20., -25., 25., -49.);
-        c.paint(0xe77a37);
-        // Temple markings stay at the temples as the blaze turns.
-        c.save();
-        c.at(-d * (x - 12. * turn), 0.);
-        c.path(66., -21.);
-        c.curve(46., -15., 45., -7., 69., -12.);
-        c.paint(RUST);
-        c.path(71., -6.);
-        c.curve(50., -5., 49., 4., 72., 3.);
-        c.paint(RUST);
-        c.restore();
-        c.path(32., -38.);
-        c.curve(36., -37., 40., -34., 43., -31.);
-        c.stroke(0xffdf9c, 3.);
-        c.restore();
+    if look.tabby() {
+        c.path(-6., -51.);
+        c.curve(-6., -20., 6., -22., 6., -52.);
+        c.paint(fur.mark);
+        for d in [-1., 1.] {
+            c.save();
+            c.scale(d, 1.);
+            c.path(13., -52.);
+            c.curve(9., -25., 20., -25., 25., -49.);
+            c.paint(fur.mark);
+            // Temple markings stay at the temples as the blaze turns.
+            c.save();
+            c.at(-d * (x - 12. * turn), 0.);
+            c.path(66., -21.);
+            c.curve(46., -15., 45., -7., 69., -12.);
+            c.paint(fur.mark);
+            c.path(71., -6.);
+            c.curve(50., -5., 49., 4., 72., 3.);
+            c.paint(fur.mark);
+            c.restore();
+            c.path(32., -38.);
+            c.curve(36., -37., 40., -34., 43., -31.);
+            c.stroke(tint(fur.light, WHITE, 0.48), 3.);
+            c.restore();
+        }
+    } else if look.pointed() {
+        // The mask is attached to the moving face, not the ear silhouette.
+        c.path(-58., -10.);
+        c.curve(-42., -42., -16., -27., 0., -36.);
+        c.curve(16., -27., 42., -42., 58., -10.);
+        c.curve(65., 12., 29., 38., 0., 38.);
+        c.curve(-29., 38., -65., 12., -58., -10.);
+        c.grad(-34., 61., fur.base, fur.point);
+        c.fill();
     }
     c.at(8. * turn, 0.);
-    c.path(-96., 9.);
-    c.to(-57., 12.);
-    c.to(-60., 7.);
-    c.curve(-37., 22., -20., 8., -13., -6.);
-    c.curve(-4., -25., 4., -22., 13., -6.);
-    c.curve(22., 11., 43., 19., 60., 7.);
-    c.to(56., 13.);
-    c.to(90., 8.);
+    if look.breed == Breed::Ragdoll {
+        c.path(-87., 18.);
+        c.curve(-21., 31., -15., -27., 0., -33.);
+        c.curve(15., -27., 21., 31., 87., 18.);
+    } else if !look.tabby() {
+        c.path(-86., 34.);
+        c.curve(-33., 49., -23., 0., 0., 4.);
+        c.curve(23., 0., 33., 49., 86., 34.);
+    } else {
+        c.path(-96., 9.);
+        c.to(-57., 12.);
+        c.to(-60., 7.);
+        c.curve(-37., 22., -20., 8., -13., -6.);
+        c.curve(-4., -25., 4., -22., 13., -6.);
+        c.curve(22., 11., 43., 19., 60., 7.);
+        c.to(56., 13.);
+        c.to(90., 8.);
+    }
     c.to(92., 62.);
     c.to(-95., 62.);
     c.close();
@@ -179,7 +230,7 @@ fn paint_fur(c: &Canvas, ears: [f64; 2], x: f64, y: f64, turn: f64) {
     c.rgba(0xda9958, 0.23);
     c.fill();
     c.restore();
-    face_path(c, ears);
+    face_path(c, look.breed, ears);
     c.stroke(LINE, 3.25);
 }
 
@@ -221,7 +272,15 @@ fn head(c: &Canvas, m: &Motion, hat: usize, e: Expression) {
             + twitch((t + 1.) % 10.4),
     ];
     let muzzle = 27.5 * turn + 10. * e.yaw;
-    paint_fur(c, ears, muzzle, -7. * m.cat.scratch.lift, turn);
+    let iris = match m.look.breed {
+        Breed::Siamese | Breed::Ragdoll => 0x62cdf9,
+        Breed::British => 0xffba47,
+        Breed::Tabby => 0xcf8143,
+    };
+    if m.look.breed == Breed::Siamese {
+        c.scale(0.92, 1.);
+    }
+    paint_fur(c, m.look, ears, muzzle, -7. * m.cat.scratch.lift, turn);
     c.save();
     // The eyes and muzzle tip upward together as the neck extends.
     c.at(0., -9. * m.cat.scratch.lift);
@@ -264,7 +323,7 @@ fn head(c: &Canvas, m: &Motion, hat: usize, e: Expression) {
         c.scale(1. - 0.26 * leading, 1.);
         c.path(-7., -14.);
         c.curve(-5., -17., 0., -18., 2., -17.);
-        c.stroke(0xac552e, 2.4);
+        c.stroke(m.look.fur().point, 2.4);
         c.restore();
         let root = 59. + d * (turn * 10. + 4. * e.yaw) - 5. * side;
         let tip = root + 18. + 1.5 * leading;
@@ -279,12 +338,11 @@ fn head(c: &Canvas, m: &Motion, hat: usize, e: Expression) {
             gaze.0 = mix(gaze.0, m.cat.look, m.cat.look.abs());
             gaze.1 -= 0.65 * m.cat.ask;
             if m.cat.scratch.brace > 0.05 {
-                contented_eye(c, m.cat.scratch.eyelid(d, closed), gaze, e.wow * 1.5);
+                contented_eye(c, iris, m.cat.scratch.eyelid(d, closed), gaze, e.wow * 1.5);
             } else {
                 eye(
                     c,
-                    0.,
-                    0.,
+                    iris,
                     1. - smooth(closed),
                     e.joy.max(m.cat.blink * (1. - m.cat.nap)),
                     gaze,
@@ -336,11 +394,17 @@ fn head(c: &Canvas, m: &Motion, hat: usize, e: Expression) {
 pub fn avatar(size: i32) -> Canvas {
     let c = Canvas::new(size, size);
     let z = size as f64;
-    c.start(z * 0.5, z * 0.55, z / 160.);
+    portrait(&c, z * 0.5, z * 0.55, z / 160., Appearance::default(), 1);
+    c
+}
+pub fn portrait(c: &Canvas, x: f64, y: f64, z: f64, look: Appearance, hat: usize) {
+    let mut m = Motion::default();
+    m.look = look;
+    c.start(x, y, z);
     head(
-        &c,
-        &Motion::default(),
-        1,
+        c,
+        &m,
+        hat,
         Expression {
             yaw: 0.,
             joy: 0.,
@@ -352,7 +416,6 @@ pub fn avatar(size: i32) -> Canvas {
         },
     );
     c.restore();
-    c
 }
 
 // The curved stripe boundaries follow the tail as it swings.
@@ -444,7 +507,14 @@ fn tail(c: &Canvas, m: &Motion, body: f64, raised: f64, hip_y: f64, length: f64)
         *pt = (
             mix(x, tx, flat),
             mix(y, ty, flat),
-            10.8 + 3. * (q * PI).sin() - 1.3 * q - 1.9 * low - 2.6 * flat,
+            10.8 + (if m.look.breed == Breed::Ragdoll {
+                6.5
+            } else {
+                3.
+            }) * (q * PI).sin()
+                - 1.3 * q
+                - 1.9 * low
+                - 2.6 * flat,
         );
     }
     // Resample by arc length. Otherwise the bands slide and bunch up
@@ -516,12 +586,29 @@ fn tail(c: &Canvas, m: &Motion, body: f64, raised: f64, hip_y: f64, length: f64)
         }
     };
     band(0, 48, 3., LINE);
+    let fur = m.look.fur();
+    if !m.look.tabby() {
+        band(
+            0,
+            48,
+            0.,
+            if m.look.pointed() { fur.mark } else { fur.base },
+        );
+        if m.look.pointed() {
+            // Layer bands along the arc so the point darkens toward the tip,
+            // even while the tail is folded around the paws.
+            for (start, end, tone) in [(20, 33, 0.28), (27, 42, 0.55), (36, 48, 0.9)] {
+                band(start, end, 0., tint(fur.mark, fur.point, tone));
+            }
+        }
+        return;
+    }
     let mut start = 0;
     for end in [9, 13, 21, 25, 32, 36, 39, 48] {
         let color = match end {
-            13 | 25 | 36 => 0xe77b37,
+            13 | 25 | 36 => fur.mark,
             48 => CREAM,
-            _ => 0xffb054,
+            _ => fur.base,
         };
         band(start, end, 0., color);
         start = end + 1;
@@ -571,15 +658,23 @@ fn resting_foot(c: &Canvas, turn: f64) {
 }
 
 // Tabby coat on the extended forelegs, with a scalloped white cuff.
-fn foreleg_coat(c: &Canvas, root: (f64, f64), elbow: (f64, f64), wrist: (f64, f64), side: f64) {
+fn foreleg_coat(
+    c: &Canvas,
+    look: Appearance,
+    root: (f64, f64),
+    elbow: (f64, f64),
+    wrist: (f64, f64),
+    side: f64,
+) {
     c.save();
+    let fur = look.fur();
     let (rx, ry) = root;
     let (ex, ey) = elbow;
     let (wx, wy) = wrist;
     c.path(rx, ry);
     c.curve(rx, ry + 7., ex, ey, ex, ey);
     c.curve(ex, ey, wx, wy, wx, wy);
-    c.stroke(0xffb65d, 22.);
+    c.stroke(look.leg(), 22.);
     c.path(rx - 11., ry);
     c.curve(rx - 11., ry - 14., rx + 11., ry - 14., rx + 11., ry);
     c.curve(rx + 11., ry + 9., ex + 11., ey - 7., ex + 11., ey);
@@ -590,14 +685,16 @@ fn foreleg_coat(c: &Canvas, root: (f64, f64), elbow: (f64, f64), wrist: (f64, f6
     c.close();
     c.clip();
     c.round(ex - 45., ry - 15., 90., wy - ry + 30., 0.);
-    c.grad(ry, wy - ry, 0xef9142, 0xffb65d);
+    c.grad(ry, wy - ry, fur.shadow, look.leg());
     c.fill();
     c.at(ex, ey);
     c.scale(side, 1.);
-    for (a, b) in [(12., -10.), (10., 2.)] {
-        c.path(a + 5., b);
-        c.curve(a - 18., b + 1., a - 18., b + 7., a + 4., b + 6.);
-        c.paint(RUST);
+    if look.tabby() {
+        for (a, b) in [(12., -10.), (10., 2.)] {
+            c.path(a + 5., b);
+            c.curve(a - 18., b + 1., a - 18., b + 7., a + 4., b + 6.);
+            c.paint(fur.mark);
+        }
     }
     c.restore();
 }
@@ -616,7 +713,15 @@ fn bell(c: &Canvas, x: f64, y: f64, angle: f64) {
     c.restore()
 }
 
-fn leg(c: &Canvas, root: (f64, f64), tip: (f64, f64), width: f64, far: bool, cream: bool) {
+fn leg(
+    c: &Canvas,
+    look: Appearance,
+    root: (f64, f64),
+    tip: (f64, f64),
+    width: f64,
+    far: bool,
+    cream: bool,
+) {
     let (x, y) = root;
     let (u, v) = tip;
     let path = || {
@@ -630,8 +735,8 @@ fn leg(c: &Canvas, root: (f64, f64), tip: (f64, f64), width: f64, far: bool, cre
         match (cream, far) {
             (true, false) => CREAM,
             (true, true) => SOFT,
-            (false, true) => 0xe28745,
-            _ => 0xffb65d,
+            (false, true) => look.fur().shadow,
+            _ => look.leg(),
         },
         width,
     );
@@ -894,10 +999,11 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
             let u = u - 13. * lean - 68. * s * roll;
             let v = v - 7. * (PI * roll).sin();
             if let Some(hind) = lifted_hind.as_ref().filter(|leg| leg.side() == s) {
-                hind.behind_body(c);
+                hind.behind_body(c, m.look);
             } else {
                 leg(
                     c,
+                    m.look,
                     (hip, hip_y + 4.),
                     (u, v - 4.),
                     25. - w * 5.,
@@ -960,25 +1066,29 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         c.close()
     };
     torso();
-    c.grad(-39., 72., 0xffc372, 0xf79947);
+    let fur = m.look.fur();
+    let (light, shade) = m.look.body();
+    c.grad(-39., 72., light, shade);
     c.fill();
     c.save();
     torso();
     c.clip();
-    for side in [-1., 1.] {
-        c.save();
-        c.scale(side, 1.);
-        for j in 0..3 {
-            c.start(
-                59. + haunch(side) - j as f64 * 2.,
-                -16. + 12. * j as f64,
-                1.,
-            );
-            c.rotate(0.18);
-            c.ellipse(0., 0., 17. - j as f64 * 2., 4.3, RUST);
+    if m.look.tabby() {
+        for side in [-1., 1.] {
+            c.save();
+            c.scale(side, 1.);
+            for j in 0..3 {
+                c.start(
+                    59. + haunch(side) - j as f64 * 2.,
+                    -16. + 12. * j as f64,
+                    1.,
+                );
+                c.rotate(0.18);
+                c.ellipse(0., 0., 17. - j as f64 * 2., 4.3, fur.mark);
+                c.restore()
+            }
             c.restore()
         }
-        c.restore()
     }
     c.oval(
         18. * shoulders - 14. * fold - 20. * lean,
@@ -986,7 +1096,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         37. - 5. * pose.lift,
         36.,
     );
-    c.grad(-24., 65., 0xffe0be, CREAM);
+    c.grad(-24., 65., tint(light, CREAM, 0.60), CREAM);
     c.fill();
     c.restore();
     if let Some(limb) = &lifted_hind {
@@ -996,7 +1106,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         c.restore();
         c.save();
         c.clip();
-        limb.haunch(c);
+        limb.haunch(c, m.look);
         c.restore();
         torso_frame();
     }
@@ -1026,7 +1136,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
                     y,
                     if limb.front { 12.5 } else { 16.6 },
                     if limb.front { 13. } else { 16.6 },
-                    0xffae59,
+                    m.look.leg(),
                 );
                 limb.draw(c, m, false);
             });
@@ -1114,7 +1224,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
                 c.dot(elbow.0, elbow.1, 9.5, CREAM);
             } else {
                 c.layer(smooth(lean.abs()) * (1. - up), || {
-                    foreleg_coat(c, root, elbow, wrist, lean.signum())
+                    foreleg_coat(c, m.look, root, elbow, wrist, lean.signum())
                 });
             }
             c.start(x, y, 1.);
@@ -1182,7 +1292,15 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
                 let y = -11.
                     + smooth((ledge - 0.36) / 0.64) * (10. + s * 1.6 + (t * 1.8).sin() + 2. * peek);
                 if !toes {
-                    leg(c, (x, -32.), (x - 3. + s * 7. * peek, y), 20., false, true);
+                    leg(
+                        c,
+                        m.look,
+                        (x, -32.),
+                        (x - 3. + s * 7. * peek, y),
+                        20.,
+                        false,
+                        true,
+                    );
                     continue;
                 }
                 mitten(
@@ -1233,7 +1351,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         front(1., true);
     }
     if let Some(limb) = &lifted_hind {
-        limb.raised_foot(c);
+        limb.raised_foot(c, m.look);
     }
     sill(true);
     if wrap > 0.08 {
@@ -1245,10 +1363,12 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
             c.stroke(color, width)
         };
         curled(LINE, 30.);
-        curled(0xffad54, 24.);
-        c.line(4., -12., 16., -16., RUST, 5.);
-        c.line(-6., -6., 1., 6., RUST, 6.);
-        c.line(-24., 0., -23., 12., RUST, 6.);
+        curled(m.look.leg(), 24.);
+        if m.look.tabby() {
+            c.line(4., -12., 16., -16., fur.mark, 5.);
+            c.line(-6., -6., 1., 6., fur.mark, 6.);
+            c.line(-24., 0., -23., 12., fur.mark, 6.);
+        }
         c.path(-40., 10. + tip);
         c.to(-49., 7. + tip);
         c.stroke(CREAM, 23.);
@@ -1407,6 +1527,7 @@ mod tests {
         let mut b = Brain::new(Point::new(640., 600.), 27);
         let mut m = Motion::default();
         for i in 0..240 {
+            m.look = Appearance::new(i % 4, 1);
             let dir = if (60..130).contains(&i) || i >= 180 {
                 -1.
             } else {
