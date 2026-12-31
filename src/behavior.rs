@@ -527,6 +527,28 @@ impl Brain {
         input: Input,
     ) {
         let dt = dt.min(0.07);
+        // Anchor the limit to the last deliberate placement, never to a
+        // previous autonomous step. Work mode has no pointer or ledges.
+        let quiet = input.home.is_some();
+        let mut input = input;
+        let (f, cursor, edges) = if let Some(home) = input.home {
+            input.follow = false;
+            input.request = false;
+            let p = f.clamp(home);
+            let zone = Field {
+                left: (p.x - 24.).max(f.left),
+                right: (p.x + 24.).min(f.right),
+                top: p.y,
+                bottom: p.y,
+                scale: f.scale,
+            };
+            if !matches!(self.mode, Mode::Idle(_) | Mode::Inspect(_) | Mode::Walk(_)) {
+                self.reset(self.pos);
+            }
+            (zone, None, &edges[..0])
+        } else {
+            (f, cursor, edges)
+        };
         self.pos = f.clamp(self.pos);
         let cursor = cursor.filter(|p| f.contains(*p));
         let travel = cursor
@@ -585,7 +607,8 @@ impl Brain {
                 still: self.still,
             };
             match self.instinct.decide(dt, needs, scene) {
-                Plan::Go(route) => self.route(route, f, m.facing),
+                Plan::Go(route) if !quiet => self.route(route, f, m.facing),
+                Plan::Go(_) => self.instinct.cancel(),
                 Plan::Stay if scene.idle => stay = true,
                 _ => (),
             }
@@ -632,7 +655,19 @@ impl Brain {
                         } else if self.edge_delay <= 0. && !edges.is_empty() {
                             self.curl_up(edges, f, false)
                         } else {
-                            self.explore(f)
+                            if quiet {
+                                let x = if self.pos.x < (f.left + f.right) * 0.5 {
+                                    f.right
+                                } else {
+                                    f.left
+                                };
+                                self.mode = Mode::Walk(Point::new(
+                                    mix(self.pos.x, x, 0.78 + 0.22 * self.random()),
+                                    f.bottom,
+                                ));
+                            } else {
+                                self.explore(f)
+                            }
                         }
                     }
                 }
@@ -671,7 +706,11 @@ impl Brain {
                         self.mode = Mode::Idle(1.5)
                     } else {
                         drove = true;
-                        let speed = 86. + (self.roams % 4) as f64 * 11.;
+                        let speed = if quiet {
+                            50.
+                        } else {
+                            86. + (self.roams % 4) as f64 * 11.
+                        };
                         if self.approach(goal, speed, dt, f, m) {
                             self.mode = Mode::Inspect(1.45)
                         }
@@ -680,7 +719,11 @@ impl Brain {
                 Mode::Inspect(time) => {
                     nose = beat(time, 0., 0.26, 1.1, 1.45) * (0.8 + 0.2 * (time * 13.).sin());
                     if time <= dt {
-                        let pause = 1.8 + self.random() * 3.1;
+                        let pause = if quiet {
+                            14. + self.random() * 18.
+                        } else {
+                            1.8 + self.random() * 3.1
+                        };
                         self.mode = Mode::Idle(pause);
                     } else {
                         self.mode = Mode::Inspect(time - dt)
@@ -873,6 +916,7 @@ impl Brain {
 }
 #[derive(Clone, Copy, Default)]
 pub struct Input {
+    pub home: Option<Point>,
     pub enabled: bool,
     pub follow: bool,
     pub hovered: bool,
@@ -1307,6 +1351,37 @@ mod tests {
             assert!(j.at(0.).distance(j.start) < 1e-6);
             assert!(j.at(j.duration).distance(j.end) < 1e-6);
             assert!(j.at(j.ascent).y >= F.top - 1e-6)
+        }
+    }
+    #[test]
+    fn quiet_mode_never_drifts_or_chases() {
+        for x in [F.left, 630., F.right] {
+            let home = Point::new(x, 410.);
+            let mut b = Brain::new(home, 99);
+            let mut m = Motion::default();
+            let mut moved = false;
+            for frame in 0..9000 {
+                let dt = 1. / 60.;
+                m.step(dt, false, false, None);
+                b.step(
+                    dt,
+                    F,
+                    Some(Point::new(150. + (frame % 1000) as f64, 300.)),
+                    &[],
+                    &mut m,
+                    Input {
+                        home: Some(home),
+                        enabled: true,
+                        follow: true,
+                        request: true,
+                        ..Default::default()
+                    },
+                );
+                assert!(b.pos.distance(home) <= 24.0001 && b.pos.y == home.y);
+                assert!(!b.watching() && !b.pouncing() && b.cursor.is_none());
+                moved |= b.pos.distance(home) > 10.;
+            }
+            assert!(moved);
         }
     }
     #[test]

@@ -1,4 +1,6 @@
 //! A native, frameless layered window. Only this thread owns Win32 handles.
+#[path = "win_tools.rs"]
+pub(super) mod tools;
 use super::*;
 #[path = "win32/api.rs"]
 pub(crate) mod api;
@@ -249,7 +251,11 @@ impl Drop for Bitmap {
 }
 impl Desktop {
     pub(super) fn redraw(&mut self) {
-        ui::draw(&self.canvas, &self.app);
+        if self.capturing() {
+            self.canvas.clear();
+        } else {
+            ui::draw(&self.canvas, &self.app);
+        }
         let ready = if self.app.game.is_some() {
             0.
         } else {
@@ -309,6 +315,11 @@ unsafe extern "system" fn procedure(w: Ptr, id: u32, a: usize, b: isize) -> isiz
     let x = b as i16 as i32;
     let y = (b >> 16) as i16 as i32;
     match id {
+        0x312 => {
+            if settings::SHORTCUTS.iter().any(|v| v.0 == a) {
+                enqueue(Input::Tool(a));
+            }
+        }
         0x84 => {
             // WM_NCHITTEST uses screen coordinates.
             let mut pos = (0, 0);
@@ -440,6 +451,9 @@ pub fn run() -> io::Result<()> {
                 if msg.id == WM_QUIT {
                     enqueue(Input::Close);
                     break;
+                }
+                if host.tools.selecting.as_ref().is_some_and(|s| s.route(&msg)) {
+                    continue;
                 }
                 if host.app.panel_open
                     && (host.settings.as_ref().is_some_and(|s| s.route(&mut msg))

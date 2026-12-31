@@ -5,6 +5,7 @@ mod art;
 mod behavior;
 mod desktop;
 mod draw;
+mod focus;
 mod game;
 mod instinct;
 mod kitten;
@@ -40,7 +41,7 @@ fn main() {
         }
         Some("--status") => desktop::status(),
         Some("--help" | "-h") => {
-            println!("糯米 · 无边框桌宠\nnuomi  启动\nnuomi --status  查看当前行为和存档\nnuomi --preview [文件.png]  导出透明预览\n\n轻划额头可以抚摸糯米。右键展开待办，回车添加或保存，点外面、Esc 或 Ctrl+W 收起并暂留草稿。\n点猫后操作，Ctrl+Q 退出，Esc 退出游戏。\nF 喂食  W 洗澡  P 毛线球  S 趴睡  G 洗脸  Z 哈欠  J 跳跃  V 伸腰  A 招手  H 后爪挠耳\n1-4 小游戏  5-8 专注或暂停/继续  X 取消计时\nF1-F6 购买/换装  0 摘下  B/N/L 旅行  U 拆背包  K 领奖\nM 自主活动  C 跟随鼠标  E 跳上窗沿或换窗  T 恢复置顶  +/- 大小");
+            println!("糯米 · 无边框桌宠\nnuomi  启动\nnuomi --status  查看当前行为和存档\nnuomi --preview [文件.png]  导出透明预览\n\n轻划额头可以抚摸糯米。右键展开待办，回车添加或保存，点外面、Esc 或 Ctrl+W 收起并暂留草稿。\n点猫后操作，Ctrl+, 设置和帮助，Q 禁止跟随，Ctrl+Q 退出，Esc 退出游戏或专注。\nF 喂食  W 洗澡  P 毛线球  S 趴睡  G 洗脸  Z 哈欠  J 跳跃  V 伸腰  A 招手  H 后爪挠耳\n1-4 小游戏（专注时禁用）  5-8 开始或重置专注  空格或点击钟面圆钮暂停/继续  Esc 或 X 退出专注\nF1-F6 购买/换装  0 摘下  B/N/L 旅行  U 拆背包  K 领奖\nM 自主活动  C 跟随鼠标  E 跳上窗沿或换窗  T 恢复置顶  +/- 大小");
             Ok(())
         }
         _ => desktop::run(),

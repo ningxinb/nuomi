@@ -1,6 +1,8 @@
 //! GTK 3 and X11 display integration.
 #[path = "indicator.rs"]
 mod indicator;
+#[path = "x11_tools.rs"]
+pub(super) mod tools;
 use super::*;
 use crate::kitten;
 use std::{
@@ -208,7 +210,11 @@ extern "C" fn tick(_: Ptr, clock: Ptr, _: Ptr) -> i32 {
 impl Desktop {
     pub(super) fn redraw(&mut self) {
         let (x0, y0, w0, h0) = self.canvas.bounds();
-        ui::draw(&self.canvas, &self.app);
+        if self.capturing() {
+            self.canvas.clear();
+        } else {
+            ui::draw(&self.canvas, &self.app);
+        }
         let (x1, y1, w1, h1) = self.canvas.bounds();
         unsafe {
             let w = gtk_widget_get_window(self.win);

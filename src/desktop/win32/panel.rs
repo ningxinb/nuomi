@@ -6,7 +6,7 @@ use crate::settings::{self, Sheet};
 use std::collections::HashMap;
 
 #[repr(C)]
-struct Paint {
+pub(super) struct Paint {
     dc: Ptr,
     erase: i32,
     rect: Rect,

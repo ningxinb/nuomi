@@ -63,6 +63,7 @@ extern "C" {
     fn gtk_widget_set_name(w: Ptr, name: *const i8);
     fn gtk_widget_set_tooltip_text(w: Ptr, s: *const i8);
     fn gtk_widget_set_valign(w: Ptr, align: i32);
+    fn gtk_widget_has_focus(w: Ptr) -> i32;
     fn gtk_widget_grab_focus(w: Ptr);
     fn gtk_widget_show_all(w: Ptr);
     fn gtk_widget_hide(w: Ptr);
@@ -256,7 +257,9 @@ unsafe fn set_image(widget: Ptr, canvas: &Canvas) {
 pub struct Preferences {
     win: Ptr,
     picture: Ptr,
-    labels: Vec<Ptr>,
+    fixed: Ptr,
+    widgets: Vec<Ptr>,
+    buttons: Vec<(usize, Ptr)>,
 }
 impl Preferences {
     pub unsafe fn new(parent: Ptr, x: i32, y: i32, s: &Sheet) -> Option<Self> {
@@ -270,23 +273,10 @@ impl Preferences {
         let mut panel = Self {
             win,
             picture,
-            labels: vec![],
+            fixed,
+            widgets: vec![],
+            buttons: vec![],
         };
-        for label in &s.labels {
-            let [x, y, w, h] = label.area;
-            let widget = text("", "caption");
-            gtk_label_set_xalign(widget, if label.center { 0.5 } else { 0. });
-            gtk_widget_set_size_request(widget, w, h);
-            gtk_fixed_put(fixed, widget, x, y);
-            panel.labels.push(widget);
-        }
-        for button in &s.buttons {
-            let [x, y, w, h] = button.area;
-            let widget = action(gtk_button_new(), "choice", &button.title, button.id);
-            gtk_widget_set_size_request(widget, w, h);
-            gtk_widget_set_focus_on_click(widget, 0);
-            gtk_fixed_put(fixed, widget, x, y);
-        }
         panel.refresh(s);
         gtk_window_move(win, x, y);
         gtk_widget_show_all(win);
@@ -300,8 +290,32 @@ impl Preferences {
     pub fn refresh(&mut self, s: &Sheet) {
         unsafe {
             set_image(self.picture, &s.art);
-            // Only fixed labels from the settings palette are used here.
-            for (widget, label) in self.labels.iter().zip(&s.labels) {
+            let focused = self
+                .buttons
+                .iter()
+                .find(|(_, b)| gtk_widget_has_focus(*b) != 0)
+                .map(|b| b.0);
+            for widget in self.widgets.drain(..) {
+                gtk_widget_destroy(widget);
+            }
+            let changed = self.buttons.len() != s.buttons.len()
+                || self
+                    .buttons
+                    .iter()
+                    .zip(&s.buttons)
+                    .any(|((id, _), b)| *id != b.id);
+            if changed {
+                for (_, widget) in self.buttons.drain(..) {
+                    gtk_widget_destroy(widget);
+                }
+            }
+            for label in &s.labels {
+                let [x, y, w, h] = label.area;
+                let widget = text("", "caption");
+                gtk_label_set_xalign(widget, if label.center { 0.5 } else { 0. });
+                gtk_widget_set_size_request(widget, w, h);
+                gtk_fixed_put(self.fixed, widget, x, y);
+                self.widgets.push(widget);
                 let markup = format!(
                     r##"<span foreground="#{:06x}" size="{}" weight="{}">{}</span>"##,
                     label.color,
@@ -309,7 +323,23 @@ impl Preferences {
                     if label.bold { "bold" } else { "normal" },
                     label.text
                 );
-                gtk_label_set_markup(*widget, cs(&markup).as_ptr());
+                gtk_label_set_markup(widget, cs(&markup).as_ptr());
+            }
+            for (i, b) in s.buttons.iter().enumerate() {
+                if changed {
+                    let [x, y, w, h] = b.area;
+                    let widget = action(gtk_button_new(), "choice", &b.title, b.id);
+                    gtk_widget_set_size_request(widget, w, h);
+                    gtk_widget_set_focus_on_click(widget, 0);
+                    gtk_fixed_put(self.fixed, widget, x, y);
+                    self.buttons.push((b.id, widget));
+                } else {
+                    gtk_widget_set_tooltip_text(self.buttons[i].1, cs(&b.title).as_ptr());
+                }
+            }
+            gtk_widget_show_all(self.fixed);
+            if let Some((_, b)) = self.buttons.iter().find(|(id, _)| Some(*id) == focused) {
+                gtk_widget_grab_focus(*b);
             }
         }
     }

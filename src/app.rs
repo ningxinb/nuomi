@@ -19,9 +19,12 @@ pub enum Action {
     Board,
     Star,
     Focus(u32),
+    ToggleFocus,
     Cancel,
     Top,
     Roam,
+    Quiet,
+    Hotkeys,
     Follow,
     Perch,
     Tasks,
@@ -44,6 +47,7 @@ pub const SPOTS: [(f64, f64); 6] = [
 pub struct App {
     pub pet: Pet,
     pub now: u64,
+    pub clock: crate::focus::Clock,
     pub motion: Motion,
     pub mouse: (f64, f64),
     pub drag: bool,
@@ -73,6 +77,7 @@ impl App {
             motion.rest = 1.
         }
         Self {
+            clock: crate::focus::Clock::new(pet.focus),
             pet,
             now,
             motion,
@@ -115,9 +120,9 @@ impl App {
         if before.sleeping && !self.pet.sleeping {
             self.motion.play(G::Stretch)
         }
-        if before.focus.is_some() && self.pet.focus.is_none()
-            || before.trip.is_some_and(|(_, t)| self.now < t && now >= t)
-        {
+        if before.focus.is_some() && self.pet.focus.is_none() {
+            self.clock.complete();
+        } else if before.trip.is_some_and(|(_, t)| self.now < t && now >= t) {
             self.motion.play(G::Celebrate);
         }
         self.dirty |= before != self.pet;
@@ -126,6 +131,9 @@ impl App {
     pub fn tick(&mut self, dt: f64, now: u64, day: u64) {
         if self.now != now {
             self.calendar(now, day)
+        }
+        if self.clock.step(dt, self.pet.focus) {
+            self.motion.play(G::Celebrate);
         }
         let gaze = if let Some(h) = &self.hunt {
             Some(SPOTS[h.star])
@@ -136,6 +144,8 @@ impl App {
         };
         let (cx, cy) = if self.game.is_some() {
             (202., 70.)
+        } else if self.clock.visible() && self.hunt.is_none() {
+            (95., 89.)
         } else {
             (124., 126.)
         };
@@ -282,23 +292,33 @@ impl App {
                     }
                 }
             }
+            Action::ToggleFocus => self.pet.focus_toggle(self.now),
             Action::Focus(minutes) => {
-                if self.pet.focus.is_some() {
-                    self.pet.focus_toggle(self.now)
-                } else {
+                if (1..=120).contains(&minutes) {
+                    if FOCUS_TIMES.contains(&minutes) {
+                        self.pet.focus_minutes = minutes;
+                    }
+                    self.motion.gesture = None;
+                    self.last_pet = None;
                     self.pet.focus = Some(Focus {
                         minutes,
                         until: self.now + minutes as u64 * 60,
                         paused: 0,
-                    })
+                    });
                 }
-                self.motion.play(G::Wave)
             }
             Action::Cancel => {
                 self.pet.focus = None;
-                self.motion.play(G::Rub)
             }
             Action::Top => self.pet.top = true,
+            Action::Quiet => {
+                self.pet.quiet = !self.pet.quiet;
+                self.follow = false;
+                self.perch_request = false;
+                self.attention = None;
+            }
+            Action::Hotkeys => self.pet.hotkeys = !self.pet.hotkeys,
+            Action::Follow | Action::Perch if self.pet.quiet => (),
             Action::Roam => {
                 self.pet.walk = !self.pet.walk;
                 self.follow = false;
@@ -341,6 +361,10 @@ impl App {
                 _ => None,
             };
         }
+        if button == 1 && self.clock.on_case(self.mouse) {
+            return (self.pet.focus.is_some() && self.clock.on_button(self.mouse))
+                .then_some(Action::ToggleFocus);
+        }
         match button {
             1 => Some(Action::Care(Care::Pet)),
             2 => Some(Action::Trick(G::Wave)),
@@ -348,7 +372,7 @@ impl App {
             _ => None,
         }
     }
-    // Key events only come from this application window. No desktop-wide hooks.
+    // Single-key actions only come from the pet window.
     pub fn key(&self, k: u32, ctrl: bool) -> Option<Action> {
         let ch = char::from_u32(k)?.to_ascii_lowercase();
         if ctrl {
@@ -361,7 +385,13 @@ impl App {
             return (k == 0xff1b).then_some(Action::Tasks);
         }
         if k == 0xff1b {
-            return Some(Action::Stop);
+            return Some(
+                if self.game.is_none() && self.hunt.is_none() && self.pet.focus.is_some() {
+                    Action::Cancel
+                } else {
+                    Action::Stop
+                },
+            );
         }
         if let Some(g) = &self.game {
             return match ch {
@@ -394,10 +424,12 @@ impl App {
             'j' => Action::Trick(G::Leap),
             'v' => Action::Trick(G::Stretch),
             'a' => Action::Trick(G::Wave),
-            '1'..='4' => Action::Start((k - 49) as usize),
-            '5'..='8' => Action::Focus([5, 15, 25, 45][(k - 53) as usize]),
+            '1'..='4' if self.pet.focus.is_none() => Action::Start((k - 49) as usize),
+            '5'..='8' => Action::Focus(FOCUS_TIMES[(k - 53) as usize]),
+            ' ' if self.pet.focus.is_some() => Action::ToggleFocus,
             'x' => Action::Cancel,
             't' => Action::Top,
+            'q' => Action::Quiet,
             'm' => Action::Roam,
             'c' => Action::Follow,
             'e' => Action::Perch,
@@ -445,6 +477,19 @@ mod tests {
             assert_eq!(a.dimensions(), original);
             assert!(a.game.is_none() && a.hunt.is_none());
         }
+    }
+    #[test]
+    fn quiet_cancels_and_blocks_forced_movement() {
+        let mut a = App::new(Pet::new(0, 0), 0);
+        a.hit(Action::Follow);
+        assert!(a.follow);
+        a.hit(a.key(113, false).unwrap());
+        a.hit(Action::Follow);
+        a.hit(Action::Perch);
+        assert!(a.pet.quiet && !a.follow && !a.perch_request);
+        a.hit(Action::Quiet);
+        a.hit(Action::Follow);
+        assert!(a.follow);
     }
     #[test]
     fn only_explicit_keys_trigger_games() {

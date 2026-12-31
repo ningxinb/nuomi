@@ -17,7 +17,7 @@ pub struct Contacts {
 fn offsets(run: f64) -> [f64; 4] {
     let trot = smooth(run / 0.38);
     let gallop = smooth((run - 0.39) / 0.56);
-    let lead = mix(mix(0.21, 0.5, trot), 0.48, gallop);
+    let lead = mix(mix(0.20, 0.5, trot), 0.46, gallop);
     let pair = mix(0.5, 0.105, gallop);
     [0., lead, pair, lead + pair]
 }
@@ -38,8 +38,13 @@ impl Contacts {
             if *p >= CONTACT {
                 let u = (*p - CONTACT) / (self.length - CONTACT);
                 *p = CONTACT + u * (length - CONTACT);
-                let error = (phase - offset - (*p + travel) / length + 0.5).rem_euclid(1.) - 0.5;
-                let adjust = (error * 4.).clamp(-0.45, 0.8) * (PI * u).sin();
+                // Use a periodic correction, continuous even when the
+                // new beat is half a stride away. A small forward bias
+                // keeps the paw from hanging in the air at that point.
+                let error = phase - offset - (*p + travel) / length;
+                let (sin, cos) = (TAU * error).sin_cos();
+                // The correction only acts while the paw is moving freely.
+                let adjust = (0.50 * sin + 0.10 * (1. - cos)) * (PI * u).sin();
                 *p += travel * adjust;
             }
             *p = (*p + travel).rem_euclid(length);
@@ -57,7 +62,7 @@ impl Contacts {
     }
     fn paw(&self, run: f64, front: bool, near: bool) -> Step {
         let i = front as usize + 2 * near as usize;
-        cycle(self.phases[i] / self.length, self.length, run)
+        cycle(self.phases[i] / self.length, self.length, run, front)
     }
 }
 
@@ -71,24 +76,35 @@ pub struct Spine {
 }
 pub fn spine(m: &Motion) -> Spine {
     let paw = |front, near| m.feet.paw(m.run, front, near);
+    let load = |p: Step| (1. - smooth(p.lift / 5.)) * (1. - (p.reach / 24.).powi(2)).max(0.);
     let pair = |front| {
         let (a, b) = (paw(front, true), paw(front, false));
-        ((a.reach + b.reach) * 0.5, (a.lift + b.lift) * 0.5)
+        (
+            (a.reach + b.reach) * 0.5,
+            (a.lift + b.lift) * 0.5,
+            load(a) + load(b),
+        )
     };
-    let ((back, rear_lift), (front, front_lift)) = (pair(false), pair(true));
+    let ((back, rear_lift, pelvis), (front, front_lift, shoulder)) = (pair(false), pair(true));
     let power = m.walk * m.travel * (1. - m.air) * (1. - 0.72 * m.crouch);
     let gallop = smooth((m.run - 0.3) / 0.7);
     let crouch = 1. - m.stalk * 0.55;
     let arch = ((back - front) / 47.).clamp(-1., 1.) * power * (0.24 + 0.76 * m.run);
+    // The leg is longest at mid-stance. Shoulder blades roll over that
+    // support; the opposite pair absorbs weight on the following beat.
+    let roll = power * crouch * (1. - gallop);
     let weight = (rear_lift + front_lift) / 2.;
     Spine {
         arch,
-        hip: power * (back * 0.12 - rear_lift * 0.25 - 2. * gallop * arch),
-        shoulder: power * (front * 0.11 - front_lift * 0.19 + 3.5 * gallop),
+        hip: roll * (0.53 - pelvis) * 3.2
+            + power * (back * 0.09 - rear_lift * 0.18 - 2. * gallop * arch),
+        shoulder: roll * (0.53 - shoulder) * 3.4
+            + power * (front * 0.09 - front_lift * 0.17 + 3.5 * gallop),
         bob: power
             * crouch
-            * ((m.stride * 2. - 0.55).cos() * (1.8 - m.run) + (5. - weight) * m.run * 0.59),
-        length: -arch * 9.2 + m.air * 5. - m.crouch * 2. + 3. * m.pounce,
+            * ((m.stride * 2. - 0.55).cos() * (1.16 - m.run) + (5. - weight) * m.run * 0.64),
+        length: power * (1. - m.run) * 2.6 - arch * 8.2 + m.air * 5. - m.crouch * 2.
+            + 3. * m.pounce,
     }
 }
 
@@ -99,7 +115,7 @@ pub struct Step {
     pub curl: f64,
 }
 
-fn cycle(phase: f64, length: f64, run: f64) -> Step {
+fn cycle(phase: f64, length: f64, run: f64, front: bool) -> Step {
     let q = phase.rem_euclid(1.);
     // Almost constant reach, shorter stance as the kitten accelerates.
     let stance = CONTACT / length;
@@ -111,32 +127,32 @@ fn cycle(phase: f64, length: f64, run: f64) -> Step {
         }
     } else {
         let u = (q - stance) / (1. - stance);
-        // Cubic Hermite swing. Match ground velocity at liftoff and impact.
-        let reach = CONTACT * (smooth(u) - 0.5)
-            - (length - CONTACT) * u * (1. - u) * (1. - 2. * u)
-            - 9. * run * (TAU * u).sin() * (PI * u).sin();
-        let span = (u * PI).sin().powi(2);
+        // In world coordinates the paw traverses one stride between two
+        // stationary contacts. Both the offset and its slope vanish at the
+        // ends. A single broad arc replaces the reach boost at mid-swing.
+        let (sin, cos) = (PI * u).sin_cos();
+        let arc = sin * sin;
+        let lead = if front { 11. } else { -9. };
+        let push = run * (lead - 19. * cos);
+        let wrist = if front { -2.5 } else { 1.4 - 2.2 * cos };
+        let reach = length * smooth(u) - (length - CONTACT) * u - CONTACT * 0.5
+            + arc * (push + (1. - run) * wrist);
+        let height = if front {
+            10.5 + 10. * run
+        } else {
+            10. + 8. * run
+        };
         Step {
             reach,
-            lift: (11. + run * 10.) * span * (1. + 0.22 * (PI * u).cos()),
-            curl: span * (0.65 - u) * 2.,
+            lift: height * arc * (1. + 0.22 * cos),
+            curl: arc * (0.65 - u) * if front { 2.4 } else { 2.55 },
         }
     }
 }
 pub fn step(m: &Motion, front: bool, near: bool) -> Step {
     let mut s = m.feet.paw(m.run, front, near);
     let stagger = if near { 1. } else { -1. };
-    // In a gallop the forelegs extend past the muzzle while the hind
-    // feet kick back. Fold them in tighter during the gathered suspension.
-    let extension = if front { 1. } else { -1. };
-    let swing = smooth(s.lift / 10.) * m.run;
-    let reach = smooth(extension * s.reach / 23.);
-    s.reach += extension * swing * (1. + reach * if front { 19. } else { 14. });
-    // Flex the carpus on recovery. The longer hind foot folds more
-    // sharply under the hock before it reaches forward.
-    s.curl *= if front { 1.22 } else { 1.46 };
-    s.lift *= if front { 1. + 0.10 * m.run } else { 0.92 };
-    s.lift *= 1. - if front { 0.37 } else { 0.22 } * swing * reach;
+    s.curl *= 1. - 0.26 * m.stalk;
     // Fold under the ribs as weight transfers to the hind legs.
     let tucked = m.crouch.max(m.landing.max(0.));
     s.reach = mix(s.reach, if front { 12. } else { 6. } + stagger * 6., tucked);
@@ -212,6 +228,11 @@ pub struct Pad {
     pub y: f64,
     // 0 is bearing weight. Release an old contact only on the upstroke.
     pub free: f64,
+    // Where the swing curve would put a foot without its contact lock.
+    nominal: (f64, f64),
+    // Side-view weight and extra clearance from a pivot step.
+    turn: f64,
+    turn_lift: f64,
 }
 
 pub fn rotation(w: f64, front: bool) -> f64 {
@@ -228,6 +249,13 @@ pub fn shift(m: &Motion) -> f64 {
     6. * m.walk * m.facing
 }
 
+// At the centre of a turn, the two sides exchange near/far roles.
+// Share the same front-view contacts on both halves of the turn.
+fn face_on(facing: f64, i: usize) -> (f64, f64) {
+    let x = [41., -18., -41., 18.][i];
+    (facing * x, if i % 2 == 1 { -10. } else { -12. })
+}
+
 pub fn target(m: &Motion, i: usize, s: Step) -> Pad {
     let w = m.walk;
     let d = m.facing;
@@ -235,16 +263,21 @@ pub fn target(m: &Motion, i: usize, s: Step) -> Pad {
     let near = i >= 2;
     let offset = if near { 1. } else { -1. };
     let socket = if front { 31. } else { -38. };
-    let start = offset * if front { 18. } else { -41. };
+    let (start_x, start_y) = face_on(d, i);
     // Feet step around the turn in pairs. Bring the far forepaw across
     // first, then the hips. A zero-height foot is never swept sideways.
-    let u = match i {
-        1 => smooth(w / 0.63),
-        2 => smooth((w - 0.51) / 0.49),
-        0 => smooth((w - 0.13) / 0.72),
-        _ => smooth((w - 0.36) / 0.61),
+    let t = match i {
+        1 => w / 0.76,
+        2 => (w - 0.38) / 0.61,
+        0 => (w - 0.07) / 0.86,
+        _ => (w - 0.25) / 0.73,
     };
-    let over = if u == 1. { 0. } else { (u * PI).sin().powi(2) };
+    let u = smooth(t);
+    let over = if (0.0..1.).contains(&t) {
+        (t * PI).sin().powi(2)
+    } else {
+        0.
+    };
     let lift = [10., 13., 6., 8.][i] * over;
     let air = m.flight.is_some();
     let jump = if air || m.impact > 0. || m.pounce > 0. {
@@ -258,14 +291,18 @@ pub fn target(m: &Motion, i: usize, s: Step) -> Pad {
     let x = d * (6. + width(1.) * (socket + offset * 3.5 + 2.) + direction * s.reach);
     let ground = if near { -9. } else { -13.5 };
     let y = ground - s.lift + slope * s.reach.clamp(-23., 23.);
+    let x = mix(start_x, x, u);
+    let y = mix(start_y, y, u) - lift;
     Pad {
-        x: mix(d * start, x, u),
-        y: mix(if front { -10. } else { -12. }, y, u) - lift,
+        x,
+        y,
+        nominal: (x, y),
+        turn: u,
+        turn_lift: lift,
         free: if let Some(q) = m.flight {
             smooth(q / if front { 0.13 } else { 0.18 })
         } else {
-            // Keep the toes down through the last fraction of a pixel.
-            smooth(((lift - 0.32).max(0.) + s.lift * u) / 4.68)
+            smooth((lift + s.lift * u) / 5.)
         },
     }
 }
@@ -276,21 +313,32 @@ pub fn place(m: &Motion, delta: (f64, f64)) -> Option<[Pad; 4]> {
     }
     Some(std::array::from_fn(|i| {
         let mut next = target(m, i, step(m, i % 2 == 1, i >= 2));
-        if let Some(prev) = m.pads.map(|pads| pads[i]) {
+        if let Some(pads) = &m.pads {
+            let prev = pads[i];
             if prev.free == 0. && next.free == 0. {
                 // Exact inverse displacement while supporting the body.
                 next.x = prev.x - delta.0;
                 next.y = prev.y - delta.1;
+            } else if next.turn < prev.turn && m.flight.is_none() {
+                // Brake into a front view from the actual planted position,
+                // not from a stride target that collapses with the speed.
+                let (start_x, start_y) = face_on(m.facing, i);
+                let remain = next.turn / prev.turn;
+                next.x = mix(start_x, prev.x - delta.0, remain);
+                next.y = mix(start_y, prev.y - delta.1 + prev.turn_lift, remain) - next.turn_lift;
+            } else if next.turn > prev.turn && m.flight.is_none() {
+                // On the way out, let go as that paw steps around the turn.
+                let remain = (1. - next.turn) / (1. - prev.turn);
+                next.x += (prev.x - prev.nominal.0) * remain;
+                next.y += (prev.y - prev.nominal.1) * remain;
             } else if next.free > prev.free && prev.free < 1. {
-                // Carry the last contact into swing. Release its residual
-                // error smoothly, reaching the new target by mid-swing.
-                let r = (next.free - prev.free) / (1. - prev.free);
-                next.x = mix(prev.x - delta.0, next.x, r);
-                // Swing immediately clears the ground. On a steep climb,
-                // do not keep lowering an unloaded paw past its full reach.
-                let trailing = prev.y - delta.1;
-                let clear = smooth((trailing - 1.) / 6.);
-                next.y = mix(trailing, next.y, r.max(clear));
+                // Fade only the discrepancy left by a locked paw (for
+                // instance after a change in direction). Blending the whole
+                // previous pose delays liftoff, then rushes the first step.
+                let remain = (1. - next.free) / (1. - prev.free);
+                next.x += (prev.x - prev.nominal.0) * remain;
+                let clear = smooth((prev.y - delta.1 - 1.) / 6.);
+                next.y += (prev.y - prev.nominal.1) * remain.min(1. - clear);
             }
         }
         next
@@ -428,6 +476,96 @@ mod tests {
         assert!(previous < 0.01);
     }
     #[test]
+    fn paws_ease_off_the_floor_and_back_onto_it() {
+        // Bound the change in world-space velocity between consecutive
+        // 60 Hz frames. A late release appears as a spike just after lift.
+        for (speed, stalk, limit) in [
+            (51., 1., 0.8),
+            (103., 0., 1.5),
+            (210., 0., 2.),
+            (365., 0., 3.),
+        ] {
+            let mut m = Motion::default();
+            let mut previous = [(0., 0.); 4];
+            let mut velocity = previous;
+            let dx = speed / 60.;
+            for frame in 0..420 {
+                m.stalk = stalk;
+                m.drive(1. / 60., speed, 0., dx);
+                let Some(pads) = m.pads else { continue };
+                for (i, pad) in pads.iter().enumerate() {
+                    let v = (dx + pad.x - previous[i].0, pad.y - previous[i].1);
+                    if frame > 180 {
+                        let change = (v.0 - velocity[i].0).hypot(v.1 - velocity[i].1);
+                        assert!(
+                            change < limit,
+                            "speed={speed}, paw={i}, frame={frame}, change={change}"
+                        );
+                    }
+                    velocity[i] = v;
+                    previous[i] = (pad.x, pad.y);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn accelerating_to_a_gallop_pairs_the_hindfeet() {
+        let mut m = Motion::default();
+        for frame in 0..180 {
+            let speed = 100. + 265. * smooth((frame as f64 - 60.) / 22.);
+            m.drive(1. / 60., speed, 0., speed / 60.);
+        }
+        let phases = m.feet.phases;
+        let gap = |a: usize, b: usize| ((phases[a] - phases[b]) / m.feet.length).rem_euclid(1.);
+        // Left/right are close together. Fore and hind beats alternate.
+        assert!((0.07..0.15).contains(&gap(0, 2)));
+        assert!((0.07..0.15).contains(&gap(1, 3)));
+        assert!((0.40..0.54).contains(&gap(0, 1)));
+    }
+
+    #[test]
+    fn a_pivot_steps_across_without_snapping_to_the_other_side() {
+        use crate::behavior::{Brain, Field, Point};
+        let field = Field {
+            left: 130.,
+            right: 638.,
+            top: 0.,
+            bottom: 216.,
+            scale: 1.,
+        };
+        let mut brain = Brain::new(Point::new(196., 216.), 27);
+        let mut m = Motion::default();
+        let mut previous = [(0., 0.); 4];
+        let mut velocity = previous;
+        let mut reversed = false;
+        for frame in 0..225 {
+            let x = if frame < 141 { field.right } else { field.left };
+            m.step(1. / 60., false, false, None);
+            brain.approach(Point::new(x, 216.), 103., 1. / 60., field, &mut m);
+            reversed |= m.facing < 0.;
+            // Drawing order swaps left and right when the cat faces us.
+            // Track each physical paw through that exchange.
+            for i in 0..4 {
+                let k = if m.facing > 0. { i } else { i ^ 2 };
+                let (x, y) = m
+                    .pads
+                    .map_or_else(|| face_on(m.facing, k), |p| (p[k].x, p[k].y));
+                let position = (brain.pos.x + x, y);
+                let v = (position.0 - previous[i].0, position.1 - previous[i].1);
+                if frame > 1 {
+                    assert!(
+                        (v.0 - velocity[i].0).hypot(v.1 - velocity[i].1) < 5.,
+                        "frame={frame}, paw={i}"
+                    );
+                }
+                previous[i] = position;
+                velocity[i] = v;
+            }
+        }
+        assert!(reversed);
+    }
+    #[test]
     fn changing_gears_does_not_drag_planted_paws() {
         let mut m = Motion::default();
         let mut checked = 0;
@@ -450,12 +588,12 @@ mod tests {
         for run in [0., 0.35, 1.] {
             let length = 78. + run * 78.;
             for i in 0..44 {
-                let s = cycle(i as f64 / length, length, run);
+                let s = cycle(i as f64 / length, length, run, false);
                 assert!((s.reach + i as f64 - 23.).abs() < 1e-6);
                 assert_eq!(s.lift, 0.);
             }
-            let p = cycle(1. - 1e-6, length, run);
-            let n = cycle(1e-6, length, run);
+            let p = cycle(1. - 1e-6, length, run, false);
+            let n = cycle(1e-6, length, run, false);
             assert!((n.reach - p.reach).abs() < 0.001);
             assert!(p.lift < 0.001);
         }

@@ -8,6 +8,8 @@ use crate::{
     motion::Motion,
 };
 
+mod pages;
+pub use pages::*;
 pub const WIDTH: i32 = 378;
 pub const HEIGHT: i32 = 454;
 pub const CANCEL: usize = 1;
@@ -109,11 +111,10 @@ pub fn choose(look: &mut Appearance, id: usize) {
 }
 
 pub fn render(look: Appearance, hat: usize, error: bool) -> Sheet {
-    let mut s = Sheet::new(HEIGHT);
+    let mut s = pages::header(LOOK);
     let breed = look.breed as usize;
     let fur = look.fur();
-    art::paw(&s.art, 32., 30., 12., GREEN);
-    s.label([54, 11, 170, 38], "外观设置", 19, INK, true, false);
+
     s.label([264, 12, 96, 36], "恢复默认", 13, GREEN, false, true);
     s.hit(RESET, [264, 12, 96, 36], "恢复默认");
     let c = &s.art;
@@ -264,7 +265,19 @@ mod tests {
     #[test]
     fn no_overlapping_or_unreachable_controls() {
         let s = render(Appearance::default(), 1, false);
-        assert_eq!(s.buttons.len(), BREEDS.len() + COLORS.len() + 3);
+        assert_eq!(s.buttons.len(), BREEDS.len() + COLORS.len() + 6);
+        check(&s);
+        let mut p = Pages::default();
+        let mut a = crate::app::App::new(crate::pet::Pet::new(0, 1), 0);
+        for id in [TOOLS, HELP, GUIDE, GUIDE + 1, GUIDE + 2, GUIDE + 3] {
+            p.select(id);
+            check(&p.sheet(&a));
+        }
+        a.hit(crate::app::Action::Focus(25));
+        p.select(TOOLS);
+        check(&p.sheet(&a));
+    }
+    fn check(s: &Sheet) {
         for (i, b) in s.buttons.iter().enumerate() {
             let [x, y, w, h] = b.area;
             assert!(x >= 0 && y >= 0 && x + w <= WIDTH && y + h <= HEIGHT);

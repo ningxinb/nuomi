@@ -4,6 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub const FOCUS_TIMES: [u32; 4] = [5, 15, 25, 45];
+
 pub const TRIPS: [(&str, u64, u32, u32); 3] = [
     ("雏菊草坡", 60, 8, 12),
     ("落日海湾", 300, 15, 26),
@@ -50,11 +52,15 @@ pub struct Focus {
 }
 impl Focus {
     pub fn left(self, now: u64) -> u64 {
-        if self.paused > 0 {
+        let seconds = if self.paused > 0 {
             self.paused
         } else {
             self.until.saturating_sub(now)
-        }
+        };
+        seconds.min(self.minutes as u64 * 60)
+    }
+    pub fn remaining(self, now: u64) -> f64 {
+        self.left(now) as f64 / (self.minutes.max(1) as f64 * 60.)
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -72,6 +78,7 @@ pub struct Pet {
     pub souvenir: u32,
     pub trip: Option<(usize, u64)>,
     pub focus: Option<Focus>,
+    pub focus_minutes: u32,
     pub focused: u32,
     pub records: [u32; 3],
     pub daily: [u32; 3],
@@ -79,6 +86,8 @@ pub struct Pet {
     day: u64,
     last_tick: u64,
     pub walk: bool,
+    pub quiet: bool,
+    pub hotkeys: bool,
     pub top: bool,
     pub size: usize,
     pub sky: usize,
@@ -101,6 +110,7 @@ impl Pet {
             souvenir: 0,
             trip: None,
             focus: None,
+            focus_minutes: 25,
             focused: 0,
             records: [0; 3],
             daily: [0; 3],
@@ -108,6 +118,8 @@ impl Pet {
             day,
             last_tick: now,
             walk: true,
+            quiet: false,
+            hotkeys: false,
             top: true,
             size: 1,
             sky: 0,
@@ -289,7 +301,7 @@ impl Pet {
                 f.until = now + f.paused;
                 f.paused = 0
             } else {
-                f.paused = f.until.saturating_sub(now)
+                f.paused = f.left(now)
             }
         }
     }
@@ -380,8 +392,28 @@ impl Pet {
             ($($k:ident),*)=>{$(out.push_str(&format!("{}={}\n",stringify!($k),self.$k));)*}
         }
         write_fields!(
-            food, joy, clean, energy, sleeping, coins, xp, owned, hat, souvenir, focused, claimed,
-            day, last_tick, walk, top, size, sky, folded
+            food,
+            joy,
+            clean,
+            energy,
+            sleeping,
+            coins,
+            xp,
+            owned,
+            hat,
+            souvenir,
+            focused,
+            focus_minutes,
+            claimed,
+            day,
+            last_tick,
+            walk,
+            quiet,
+            hotkeys,
+            top,
+            size,
+            sky,
+            folded
         );
         for i in 0..3 {
             out.push_str(&format!(
@@ -429,8 +461,28 @@ impl Pet {
             ($($k:ident),*)=>{$(if let Some(n)=fields.get(stringify!($k)).and_then(|s|s.parse().ok()){p.$k=n;})*}
         }
         read_fields!(
-            food, joy, clean, energy, sleeping, coins, xp, owned, hat, souvenir, focused, claimed,
-            day, last_tick, walk, top, size, sky, folded
+            food,
+            joy,
+            clean,
+            energy,
+            sleeping,
+            coins,
+            xp,
+            owned,
+            hat,
+            souvenir,
+            focused,
+            focus_minutes,
+            claimed,
+            day,
+            last_tick,
+            walk,
+            quiet,
+            hotkeys,
+            top,
+            size,
+            sky,
+            folded
         );
         for n in [&mut p.food, &mut p.clean, &mut p.energy, &mut p.joy] {
             *n = (*n).min(100)
@@ -452,6 +504,9 @@ impl Pet {
             if i < 3 {
                 p.trip = Some((i as usize, t.min(now + TRIPS[i as usize].1)))
             }
+        }
+        if !FOCUS_TIMES.contains(&p.focus_minutes) {
+            p.focus_minutes = 25;
         }
         if let Some((minutes, until)) = get("focus").zip(get("until")) {
             if (1..=120).contains(&minutes) {
@@ -514,12 +569,15 @@ mod tests {
         let mut p = Pet::new(60, 0);
         p.pos = Some((-123, 55));
         p.look = crate::appearance::Appearance::new(3, 1);
+        p.quiet = true;
+        p.hotkeys = true;
         p.start_trip(1, 60);
         p.focus = Some(Focus {
             minutes: 5,
             until: 360,
             paused: 0,
         });
+        p.focus_minutes = 5;
         p.focus_toggle(160);
         p.wear(2);
         p.game_result(1, 45);

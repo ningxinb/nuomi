@@ -280,3 +280,95 @@ fn breeds() {
     }
     c.png(&format!("{dir}/breeds.png"));
 }
+
+#[test]
+#[ignore = "export footfall sheet to NUOMI_FRAMES"]
+fn footfalls() {
+    let dir = std::env::var("NUOMI_FRAMES").unwrap();
+    let c = Canvas::new(248 * 5, 184 * 3);
+    c.rect(0., 0., 1240., 552., 0., 0xe8f3ef);
+    for (r, v) in [98., 53., 350.].into_iter().enumerate() {
+        let mut m = Motion::default();
+        for i in 0..360 {
+            let dt = 1. / 120.;
+            m.step(dt, false, false, Some((0.75, 0.16)));
+            m.stalk = if r == 1 { 1. } else { 0. };
+            m.drive(dt, v, 0., v * dt);
+            for j in 0..5 {
+                let cycle = (m.stride_length() * 120. / v) as usize;
+                if i == 200 + j * cycle / 5 {
+                    let y = 175. + 184. * r as f64;
+                    c.line(248. * j as f64, y, 248. * (j + 1) as f64, y, 0xc0d9d2, 1.);
+                    kitten::cat(&c, 124. + 248. * j as f64, y, 1., &m, 1)
+                }
+            }
+        }
+    }
+    c.png(&format!("{dir}/foot.png"));
+}
+
+#[test]
+#[ignore = "export focus clock poses to NUOMI_FRAMES"]
+fn focus_clock() {
+    use crate::{
+        app::{Action, App},
+        pet::Pet,
+        ui,
+    };
+    let dir = std::env::var("NUOMI_FRAMES").unwrap();
+    for (i, (breed, color, hat, paused, secs, t)) in [
+        (0, 0, 1, false, 1500, 0.8),
+        (0, 0, 1, false, 834, 5.),
+        (0, 0, 1, true, 834, 6.),
+        (1, 1, 4, false, 168, 4.),
+        (2, 4, 2, false, 59, 1.6),
+        (3, 1, 6, true, 527, 9.),
+        (0, 0, 1, false, 0, 5.5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut p = Pet::new(0, 1);
+        p.look = crate::appearance::Appearance::new(breed, color);
+        p.hat = hat;
+        let mut a = App::new(p, 0);
+        a.hit(Action::Focus(25));
+        a.tick(0.8, 1500 - secs.max(1), 1);
+        if paused {
+            a.hit(Action::ToggleFocus);
+        }
+        a.tick(0.6, 1500 - secs, 1);
+        a.motion.t = t;
+        let c = Canvas::new(496, 496);
+        ui::draw(&c, &a);
+        c.png(&format!("{dir}/clock{i}.png"));
+    }
+}
+
+#[test]
+#[ignore = "export the 60 Hz countdown demonstration to NUOMI_FRAMES"]
+fn countdown() {
+    use crate::{
+        app::{Action, App},
+        pet::Pet,
+        ui,
+    };
+    let dir = std::env::var("NUOMI_FRAMES").unwrap();
+    let mut a = App::new(Pet::new(0, 1), 0);
+    let c = Canvas::desktop(496, 496);
+    for i in 0..540 {
+        let now = i / 60;
+        a.tick(1. / 60., now, 1);
+        if i == 18 {
+            a.hit(Action::Focus(5));
+            // Enter the final four seconds of a session, without changing
+            // playback speed or the clock's normal pause and reward logic.
+            a.pet.focus.as_mut().unwrap().until = 4;
+        }
+        if i == 137 || i == 256 {
+            a.hit(Action::ToggleFocus);
+        }
+        ui::draw(&c, &a);
+        c.png(&format!("{dir}/timer{i:03}.png"));
+    }
+}

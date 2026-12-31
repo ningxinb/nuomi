@@ -242,6 +242,7 @@ struct Expression {
     open: f64,
     chew: f64,
     wow: f64,
+    slow_blink: bool,
 }
 fn head(c: &Canvas, m: &Motion, hat: usize, e: Expression) {
     let t = m.t;
@@ -339,6 +340,8 @@ fn head(c: &Canvas, m: &Motion, hat: usize, e: Expression) {
             gaze.1 -= 0.65 * m.cat.ask;
             if m.cat.scratch.brace > 0.05 {
                 contented_eye(c, iris, m.cat.scratch.eyelid(d, closed), gaze, e.wow * 1.5);
+            } else if e.slow_blink && closed > 0.001 {
+                contented_eye(c, iris, closed, gaze, e.wow * 1.5);
             } else {
                 eye(
                     c,
@@ -413,19 +416,23 @@ pub fn portrait(c: &Canvas, x: f64, y: f64, z: f64, look: Appearance, hat: usize
             open: 0.,
             chew: 0.,
             wow: 0.,
+            slow_blink: false,
         },
     );
     c.restore();
 }
 
 // The curved stripe boundaries follow the tail as it swings.
-fn tail(c: &Canvas, m: &Motion, body: f64, raised: f64, hip_y: f64, length: f64) {
+fn tail(c: &Canvas, m: &Motion, body: f64, raised: f64, hip_y: f64, length: f64, clock: f64) {
     let t = m.t;
     let w = m.standing();
     let h = m.held;
     let swish = (t * 2.05).sin() * 0.64 + (t * 3.78).sin() * 0.28;
     let whip = m.cat.warn * (t * 18.).sin();
-    let bend = (t * 2.05 - 0.92).sin();
+    // Let the base follow the pelvis. A small, delayed counter-swing
+    // balances the hind leg as it clears the ground.
+    let counter = (m.stride - 1.05).sin() * m.travel * w * (1. - m.air) * (1. - m.run);
+    let bend = (t * 2.05 - 0.92).sin() + counter * 0.47;
     let scratch = m.cat.scratch;
     let d = m.tail_root();
     let trailing = mix(d, m.tail_side, 0.9);
@@ -438,7 +445,7 @@ fn tail(c: &Canvas, m: &Motion, body: f64, raised: f64, hip_y: f64, length: f64)
     let x1 = body + (82. - 17. * w) * d;
     let y1 = mix(-1. - 29. * h, y0 - 6. - 11. * speed + 14. * hunting, w);
     let x2 = (105. - 20. * w + swish * 5.) * mix(d, trailing, 0.32);
-    let y2 = mix(-33. - 18. * h, y0 - 10. + 12. * hunting, w);
+    let y2 = mix(-33. - 18. * h, y0 - 10. + 12. * hunting - 2.6 * counter, w);
     // The tip trails the hips and flicks while the kitten is stalking.
     let flick = hunting * ((t * 12.).sin() * 4. + 6. * (t * 7.).sin());
     let lag = m.tail_lag;
@@ -504,9 +511,32 @@ fn tail(c: &Canvas, m: &Motion, body: f64, raised: f64, hip_y: f64, length: f64)
         let tx = scratch.lean.signum() * (31. + 81. * q);
         let ty =
             -14. - 13. * (1. - q).powi(3) - (11. + swish * 8. + 9. * scratch.flick) * q.powi(6);
+        // Once perched on the clock the tail falls over the right corner.
+        // Keep its root anchored and delay the swing towards the tip.
+        let (mut x, mut y) = (mix(x, tx, flat), mix(y, ty, flat));
+        if clock > 0. {
+            let u = (q - 0.57).max(0.) / 0.43;
+            let curl = beat(t % 11., 3.2, 3.65, 3.76, 4.66);
+            let sway = (t * 1.62 - 1.7 * q).sin() * 5. + 9. * curl;
+            let end = 119. + sway * 0.58;
+            let (cx, cy) = if q < 0.57 {
+                let v = q / 0.57;
+                (
+                    cubic(52., 100., 118., 120., v),
+                    cubic(-32., -46., -27., 8., v),
+                )
+            } else {
+                (
+                    cubic(120., 122., end + 3., end - 7., u),
+                    cubic(8., 34., 57., 62. - 5. * curl, u),
+                )
+            };
+            x = mix(x, cx, clock);
+            y = mix(y, cy, clock);
+        }
         *pt = (
-            mix(x, tx, flat),
-            mix(y, ty, flat),
+            x,
+            y,
             10.8 + (if m.look.breed == Breed::Ragdoll {
                 6.5
             } else {
@@ -765,10 +795,12 @@ fn moving_legs(m: &Motion, hip_y: f64, shoulder_y: f64, length: f64) -> [crate::
                 } else {
                     -length + m.wiggle * 3.
                 }
-                + s.reach * if front { 0.17 } else { 0.1 },
+                + s.reach * if front { 0.24 } else { 0.145 },
             rotate,
         );
-        let root_y = if front { shoulder_y } else { hip_y };
+        let roll = rotate * m.travel * (1. - m.air) * (1. - m.crouch);
+        let root_y = if front { shoulder_y } else { hip_y }
+            - roll * s.lift * if front { 0.20 } else { 0.12 };
         let pad = m
             .pads
             .map_or_else(|| crate::stride::target(m, i, s), |pads| pads[i]);
@@ -779,7 +811,9 @@ fn moving_legs(m: &Motion, hip_y: f64, shoulder_y: f64, length: f64) -> [crate::
             toe: (toe_x, pad.y),
             front,
             near,
-            curl: s.curl * w,
+            // The toes only roll after the pad has started to lift,
+            // even when the other three limbs have begun to turn.
+            curl: s.curl * w * smooth(pad.free / 0.02),
         }
     })
 }
@@ -817,12 +851,24 @@ fn neck(m: &Motion, spine: &crate::stride::Spine) -> (f64, f64, f64) {
 }
 
 pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
+    posed_cat(c, x, y, z, m, hat, (0., 0.))
+}
+
+pub(crate) fn posed_cat(
+    c: &Canvas,
+    x: f64,
+    y: f64,
+    z: f64,
+    m: &Motion,
+    hat: usize,
+    (clock, alert): (f64, f64),
+) {
     let t = m.t;
     let w = m.walk;
     let stand = m.standing();
     let shoulders = m.heading.shoulders;
     let hips = m.heading.hips;
-    let ledge = m.perch;
+    let ledge = m.perch.max(clock);
     let body = m.cat;
     let loaf = body.loaf;
     let knead = body.knead;
@@ -840,7 +886,8 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
     let yawn = beat(m.progress(G::Yawn), 0.1, 0.43, 0.58, 0.8).max(body.yawn);
     let stretch = beat(m.progress(G::Stretch), 0., 0.35, 0.67, 1.).max(body.stretch);
     let cheer = beat(m.progress(G::Celebrate), 0., 0.14, 0.66, 1.);
-    let paw = beat(wave, 0., 0.21, 0.72, 1.).max(cheer);
+    let brace = beat(wave, 0., 0.14, 0.79, 1.);
+    let paw = beat(wave, 0.08, 0.26, 0.72, 0.93).max(cheer);
     let clean = beat(groom, 0., 0.22, 0.81, 1.);
     let bath_time = beat(bath, 0., 0.15, 0.8, 1.);
     let chomp = beat(snack, 0., 0.26, 0.84, 1.);
@@ -850,7 +897,8 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         .min(1.)
         .max(0.68 * stretch)
         .max(0.46 * chomp)
-        .max(ledge * 0.87);
+        .max(ledge * 0.87)
+        .max(clock);
     let h = m.held;
     let breath = (t * if rest > 0.5 { 1.65 } else { 2.65 }).sin();
     let flyer = |q: f64, start: f64, stop: f64| {
@@ -863,8 +911,8 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
     let squash = beat(q, 0., 0.1, 0.12, 0.22) + beat(q, 0.71, 0.78, 0.8, 0.96)
         - 0.12 * beat(q, 0.92, 0.95, 0.96, 1.)
         + m.landing;
-    let tuck_front = beat(q, 0.14, 0.34, 0.43, 0.67).max(0.74 * leap);
-    let tuck_hind = beat(q, 0.24, 0.49, 0.61, 0.78);
+    let tuck_front = beat(q, 0.135, 0.32, 0.43, 0.68).max(0.74 * leap);
+    let tuck_hind = beat(q, 0.23, 0.46, 0.58, 0.77);
     let spine = crate::stride::spine(m);
     let (reach, height, pitch) = neck(m, &spine);
     let bounce = spine.bob;
@@ -887,23 +935,30 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         - 0.19 * rest
         + 0.1 * swaying
         - 0.045 * ledge
+        - clock * (0.058 - 0.075 * alert)
         + 0.065 * m.sniff * (1. - w);
     let chest = (26. + spine.length * 0.47) * shoulders - 20. * fold - 9. * stretch
         + 4. * press
         + 6. * nuzzle
         + pose.chest_shift();
-    let bx = -4. * (paw + body.ready) + 13. * lean + (-4. + 1.55 * m.wiggle) * hips + 22. * fold
+    let bx = -4. * (brace.max(cheer) + body.ready)
+        + 1.8 * pet * (rub * TAU - 0.46).sin()
+        + 13. * lean
+        + (-4. + 1.55 * m.wiggle) * hips
+        + 22. * fold
+        + 11. * clock
         - 10. * swaying
         + 2.8 * press;
     let (scratch_x, scratch_y) = pose.head_offset();
-    let hx = chest - 5. * paw + 5. * body.ready + 10. * body.peek + scratch_x + reach - 4. * fold
+    let hx = chest - 11. * clock - 5. * paw + 5. * body.ready + 10. * body.peek + scratch_x + reach
+        - 4. * fold
         + (2.5 - 1.7 * stand) * m.gaze.0
         + 19. * nuzzle
         + 6. * body.look
         + 5. * body.wash
         + clean * 4.
         + pet * (rub * TAU).sin() * 7.;
-    let hy = -104. - 9. * body.chin
+    let hy = -104. + clock * (7. - (if hat == 6 { 6. } else { 11. }) * alert) - 9. * body.chin
         + 11. * body.peek.abs()
         + scratch_y
         + 5. * body.ready.abs()
@@ -941,7 +996,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
             );
             c.rgba(
                 0x442229,
-                0.054 * (1. - m.air) * (1. - h) * (1. - leap * 0.74),
+                0.054 * (1. - clock) * (1. - m.air) * (1. - h) * (1. - leap * 0.74),
             );
             c.fill()
         }
@@ -966,12 +1021,12 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
         + 11. * m.pitch
         + 6. * squash;
     let tail_lift = pet + cheer + stretch;
-    let wrap = (rest + loaf).min(1.);
+    let wrap = (rest + loaf).min(1.) * (1. - clock);
     if wrap < 0.96 {
         // As the cat curls up the tail settles behind the rump.
         c.start(bx, -28., 1. - wrap);
         c.at(-bx, 28.);
-        tail(c, m, bx, tail_lift, hip_y, spine.length);
+        tail(c, m, bx, tail_lift, hip_y, spine.length, clock);
         c.restore()
     }
     let legs = moving_legs(m, hip_y, shoulder_y, spine.length);
@@ -987,11 +1042,11 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
             legs[2].draw(c, m, true);
             legs[2].draw(c, m, false);
         }
-    } else {
+    } else if clock < 0.92 {
         for s in [-1., 1.] {
             let hip = bx + s * (36. - h * 17.);
             let u = hip + s * (5. + h * 2. - 9. * wrap + 9. * tuck_hind) - swaying * 13.;
-            let v = -12. - h * 3. - 18. * wrap - tuck_hind * (15. + s * 2.)
+            let v = -12. - 13. * clock - h * 3. - 18. * wrap - tuck_hind * (15. + s * 2.)
                 + h * s * 4. * (t * 5.).sin();
             let far = (-s * lean).max(0.);
             // The far hind foot slips under the haunch while unweighted.
@@ -1029,15 +1084,23 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
             }
         }
     }
+    if clock > 0.01 {
+        c.layer(clock, || {
+            c.oval(-23., -12., 37., 14.);
+            c.outlined(CREAM, LINE, 2.5);
+        });
+    }
     let torso_frame = || {
         c.save();
         c.at(
             bx,
-            hip_y - 20. * lean.abs() + 5. * wrap + 0.45 * stand * (shoulder_y - hip_y),
+            hip_y + (9.6 - 0.65 * breath) * clock - 20. * lean.abs()
+                + 5. * wrap
+                + 0.45 * stand * (shoulder_y - hip_y),
         );
         c.rotate(mix(hips, shoulders, 0.5) * (shoulder_y - hip_y) / 85.);
         c.scale(
-            1. + 0.21 * w + 0.17 * fold - 0.21 * h + 0.015 * spine.length,
+            1. + 0.21 * w + 0.17 * fold + 0.15 * clock - 0.21 * h + 0.015 * spine.length,
             1. + 0.16 * lean.abs() + 0.12 * h - 0.15 * fold + 0.018 * breath
                 - 0.27 * stand
                 - 0.045 * m.run * w
@@ -1052,8 +1115,17 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
     let (left, right) = (haunch(-1.), haunch(1.));
     let torso = || {
         c.path(-38., -39.);
-        c.curve(-52. - left, -33., -65. - left * 1.35, 4., -49. - left, 25.);
-        c.curve(-36. - left, 43., 36. + right, 43., 49. + right, 25.);
+        let belly = 25. + 7. * clock;
+        let base = 43. - 2. * clock;
+        c.curve(
+            -52. - left,
+            -33.,
+            -65. - left * 1.35,
+            4.,
+            -49. - left,
+            belly,
+        );
+        c.curve(-36. - left, base, 36. + right, base, 49. + right, belly);
         c.curve(65. + right * 1.35, 4., 52. + right, -33., 38., -39.);
         c.curve(
             23.,
@@ -1074,6 +1146,14 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
     torso();
     c.clip();
     if m.look.tabby() {
+        if clock > 0.01 {
+            for (x, angle, h) in [(-8., -0.24, 14.), (6., -0.07, 18.), (19., 0.13, 13.)] {
+                c.start(x, -50., clock);
+                c.rotate(angle);
+                c.ellipse(0., 0., 3., h, fur.mark);
+                c.restore();
+            }
+        }
         for side in [-1., 1.] {
             c.save();
             c.scale(side, 1.);
@@ -1113,6 +1193,37 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
     torso();
     c.stroke(LINE, 3.);
     c.restore();
+    if clock > 0.01 {
+        c.layer(smooth((clock - 0.22) / 0.48), || {
+            c.start(47., -8., 0.8 + 0.2 * clock);
+            // Tuck the toes under an open haunch contour. The upper thigh
+            // blends into the flank, leaving just the knee and hock outlined.
+            c.start(-6., 1., 0.89);
+            resting_foot(c, 0.84);
+            c.restore();
+            let curve = || {
+                c.path(31., -8.);
+                c.curve(27., 3., 17., 9., 3., 8.);
+                c.curve(-13., 7., -17., -13., -5., -24.);
+                c.curve(0., -29., 8., -30., 14., -28.);
+            };
+            curve();
+            c.curve(25., -25., 33., -20., 31., -8.);
+            c.grad(-28., 36., tint(light, shade, 0.40), shade);
+            c.fill();
+            curve();
+            c.stroke(tint(fur.point, LINE, 0.62), 2.3);
+            if m.look.tabby() {
+                for (x, y) in [(21., -8.), (16., -1.)] {
+                    c.path(x + 4., y - 4.);
+                    c.curve(x + 4., y - 2., x - 2., y + 1., x - 7., y + 1.);
+                    c.curve(x - 5., y - 2., x - 1., y - 4., x + 4., y - 4.);
+                    c.paint(fur.mark);
+                }
+            }
+            c.restore();
+        });
+    }
     if stepping {
         // Finish one limb at a time. The forepaw must retain its own
         // contour even in the tightly gathered phase of a gallop.
@@ -1165,7 +1276,8 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
             + step_y;
         // A curious raised paw hooks inward and flexes at the wrist.
         // The tap uncoils from that position, extends low, then folds back.
-        let hook = beat(wave, 0.2, 0.32, 0.37, 0.55) + 0.62 * beat(wave, 0.56, 0.65, 0.67, 0.79);
+        let hook = beat(wave, 0.23, 0.34, 0.37, 0.55) + 0.62 * beat(wave, 0.56, 0.65, 0.67, 0.79);
+        let flick = beat(wave, 0.27, 0.38, 0.42, 0.59) + 0.62 * beat(wave, 0.60, 0.69, 0.72, 0.83);
         let wipe = body
             .wipe
             .max(clean * beat((groom * 3.).fract(), 0.26, 0.62, 0.73, 0.97));
@@ -1236,7 +1348,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
                 1. + 0.045 * up - 0.26 * loaf,
                 s * (0.16 * h + 0.28 * tuck_front - 0.48 * ready + 0.86 * reach - 0.3 * wash
                     + 0.33 * wipe
-                    + raise * (0.2 + 0.39 * hook))
+                    + raise * (0.2 + 0.39 * flick))
                     + 0.16 * press,
                 smooth(raise * 1.42)
                     .max(0.87 * h)
@@ -1250,7 +1362,8 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
             draw();
         }
     };
-    if !stepping && ledge < 0.72 {
+    let on_clock = clock > 0. && clock >= m.perch;
+    if !stepping && ledge < 0.72 && !on_clock {
         c.layer(1. - smooth((ledge - 0.36) / 0.36), || {
             front(-1., false);
             front(1., false);
@@ -1276,26 +1389,45 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
             c,
             shoulders * 10. - 3. * lean,
             16.,
-            0.09 * (t * 3.).sin() + 0.28 * w * m.stride.sin() + m.pitch * 0.4 + swaying * 0.36
+            0.09 * (t * 3.).sin()
+                + 0.22 * w * m.travel * (m.stride - 0.63).sin()
+                + m.pitch * 0.4
+                + swaying * 0.36
                 - 0.24 * m.load * shoulders,
         );
         c.restore();
     }
     let sill = |toes: bool| {
-        if ledge <= 0.36 || stepping {
+        if (!on_clock && ledge <= 0.36) || stepping {
             return;
         }
-        c.layer(smooth((ledge - 0.36) / 0.36), || {
+        let opacity = if on_clock {
+            1.
+        } else {
+            smooth((ledge - 0.36) / 0.36)
+        };
+        c.layer(opacity, || {
             for s in [-1., 1.] {
                 let peek = (s * body.peek).max(0.);
-                let x = -16. + s * 23. + 5. * body.peek;
-                let y = -11.
-                    + smooth((ledge - 0.36) / 0.64) * (10. + s * 1.6 + (t * 1.8).sin() + 2. * peek);
+                let (x, y) = if on_clock {
+                    // Track one pair of paws for the whole rise. The near
+                    // foreleg reaches the rim a little before the other one.
+                    let q = smooth((clock - 0.06 * (s + 1.)) / 0.88);
+                    let x = mix(chest + s * (18. + 4. * fold) + 3., -28. + 27. * s, q);
+                    let y = mix(-10., 3. + 1.6 * s + (t * 1.8).sin(), q);
+                    (x, y)
+                } else {
+                    (
+                        -16. + s * 23. + 5. * body.peek,
+                        -11. + smooth((ledge - 0.36) / 0.64)
+                            * (10. + s * 1.6 + (t * 1.8).sin() + 2. * peek),
+                    )
+                };
                 if !toes {
                     leg(
                         c,
                         m.look,
-                        (x, -32.),
+                        (x, if on_clock { (hy + 44.).min(-32.) } else { -32. }),
                         (x - 3. + s * 7. * peek, y),
                         20.,
                         false,
@@ -1336,6 +1468,7 @@ pub fn cat(c: &Canvas, x: f64, y: f64, z: f64, m: &Motion, hat: usize) {
             nuzzle: pet * 3. + body.sniff * 4.,
             open: body.mouth + 0.3 * body.lick + 0.57 * pet + 0.72 * cheer + 0.58 * leap + 0.27 * h,
             chew: bite * 0.35,
+            slow_blink: clock > 0.5,
             wow: body
                 .listen
                 .max(body.ask)
@@ -1493,6 +1626,9 @@ mod tests {
                         leg.toe
                     );
                     if pads[k].free == 0. {
+                        if !leg.front {
+                            assert_eq!(leg.curl, 0., "rear pad tilted on contact at {t}");
+                        }
                         if let Some((px, py)) = old[k] {
                             let dx: f64 = x - px;
                             let dy: f64 = y - py;

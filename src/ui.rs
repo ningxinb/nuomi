@@ -98,8 +98,12 @@ pub fn draw(c: &Canvas, a: &App) {
             c.stroke(0xfab452, 4.);
         }
     } else {
-        let (dx, dy) = a.motion.subpixel;
-        kitten::cat(c, 124. + dx, 230. + dy, 1., &a.motion, a.pet.hat);
+        if a.clock.visible() && a.hunt.is_none() {
+            a.clock.draw(c, a);
+        } else {
+            let (dx, dy) = a.motion.subpixel;
+            kitten::cat(c, 124. + dx, 230. + dy, 1., &a.motion, a.pet.hat);
+        }
         if let Some(h) = &a.hunt {
             let (x, y) = SPOTS[h.star];
             let left = (h.end - a.motion.t) / 12.;

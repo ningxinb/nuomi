@@ -3,6 +3,7 @@
 #[cfg_attr(windows, path = "desktop/win32.rs")]
 #[cfg_attr(unix, path = "desktop/linux.rs")]
 pub(crate) mod platform;
+mod work;
 use crate::{
     app::*,
     behavior::{self, Brain, Field, Ledge, Point},
@@ -70,6 +71,7 @@ enum Input {
     Key(u32, bool, bool),
     OpenTasks,
     OpenSettings,
+    Tool(usize),
     #[cfg(windows)]
     Close,
 }
@@ -91,6 +93,7 @@ struct Desktop {
     bitmap: platform::Bitmap,
     tasks: Option<Notebook>,
     settings: Option<Preferences>,
+    tools: work::Work,
     press: Option<Press>,
     pos: (i32, i32),
     path: PathBuf,
@@ -161,7 +164,12 @@ impl Desktop {
             .pos
             .unwrap_or((work.x + work.w - w / 2 - 40, work.y + work.h - 36));
         let pos = work.contain((x - w / 2, y - h), (w, h));
+        let mut tools = work::Work::default();
+        if app.pet.hotkeys {
+            tools.pages.conflicts = platform::tools::hotkeys(win, true);
+        }
         Ok(Self {
+            tools,
             win,
             app,
             canvas: Canvas::desktop(w, h),
@@ -237,8 +245,23 @@ impl Desktop {
         {
             return;
         }
+        if self.app.pet.quiet && matches!(action, Action::Follow | Action::Perch) {
+            self.hint("已禁止跟随，按 Q 恢复自由活动");
+            return;
+        }
         let previous = self.app.pet.daily[0];
         self.app.hit(action);
+        if action == Action::Quiet {
+            self.remember();
+            self.ledges.clear();
+            if !self.app.panel_open {
+                self.hint(if self.app.pet.quiet {
+                    "禁止跟随已开启 · 左右各 24 像素"
+                } else {
+                    "禁止跟随已关闭"
+                });
+            }
+        }
         let routine = &mut self.brain.instinct;
         if self.app.pet.daily[0] != previous
             && self.app.pet.walk
@@ -312,11 +335,13 @@ impl Desktop {
             .contain((x, self.pos.1 + h - height), (width, height))
     }
     fn open_settings(&mut self) {
+        self.tools.hint = None;
         if self.app.panel_open {
             self.action(Action::Tasks);
         }
         let (x, y) = self.panel_position(settings::WIDTH, settings::HEIGHT);
-        let sheet = settings::render(self.app.pet.look, self.app.pet.hat, false);
+        self.tools.pages = settings::Pages::new(self.tools.pages.conflicts);
+        let sheet = self.tools.pages.sheet(&self.app);
         self.settings = unsafe { Preferences::new(self.win, x, y, &sheet) };
         self.app.panel_open = self.settings.is_some();
         self.press = None;
@@ -324,7 +349,10 @@ impl Desktop {
     fn update_settings(&mut self) {
         let events = self.settings.as_mut().unwrap().events();
         for id in events {
-            let mut error = false;
+            if self.tools.pages.select(id) {
+                self.refresh_settings();
+                continue;
+            }
             match id {
                 settings::CANCEL => {
                     self.action(Action::Tasks);
@@ -340,15 +368,40 @@ impl Desktop {
                         return;
                     }
                     self.app.pet.look = previous;
-                    error = true;
+                    self.tools.pages.error = true;
+                }
+                settings::DURATION..=settings::LAST_DURATION => {
+                    self.app.pet.focus_minutes = pet::FOCUS_TIMES[id - settings::DURATION];
+                    self.save();
+                    self.tools.pages.error = self.save_failed;
+                }
+                settings::SHOT | settings::TODO => {
+                    self.open_tool(id);
+                    return;
+                }
+                settings::QUIET
+                | settings::HOTKEYS
+                | settings::FOCUS
+                | settings::TOGGLE_FOCUS
+                | settings::END => {
+                    let a = match id {
+                        settings::QUIET => Action::Quiet,
+                        settings::HOTKEYS => Action::Hotkeys,
+                        settings::FOCUS => Action::Focus(self.app.pet.focus_minutes),
+                        settings::TOGGLE_FOCUS => Action::ToggleFocus,
+                        _ => Action::Cancel,
+                    };
+                    self.action(a);
+                    if id == settings::HOTKEYS {
+                        self.tools.pages.conflicts =
+                            platform::tools::hotkeys(self.win, self.app.pet.hotkeys);
+                    }
+                    self.save();
+                    self.tools.pages.error = self.save_failed;
                 }
                 _ => settings::choose(&mut self.app.motion.look, id),
             }
-            self.settings.as_mut().unwrap().refresh(&settings::render(
-                self.app.motion.look,
-                self.app.pet.hat,
-                error,
-            ));
+            self.refresh_settings();
         }
     }
     fn handle(&mut self, e: Input) {
@@ -384,7 +437,11 @@ impl Desktop {
                     }
                 } else if kind == 0 {
                     if let Some(p) = self.press.as_mut() {
-                        if matches!(p.action, Some(Action::Care(_))) {
+                        if matches!(p.action, Some(Action::Care(_) | Action::ToggleFocus))
+                            || (p.action.is_none()
+                                && self.app.pet.focus.is_some()
+                                && self.app.hunt.is_none())
+                        {
                             let (dx, dy) = (root.0 - p.root.0, root.1 - p.root.1);
                             if self.app.drag || dx.abs() + dy.abs() >= 5 {
                                 self.app.drag = true;
@@ -419,6 +476,7 @@ impl Desktop {
                 self.app.left = false;
                 self.app.right = false;
             }
+            Input::Tool(id) => self.open_tool(id),
             Input::OpenSettings | Input::Key(44, true, true) => self.open_settings(),
             Input::OpenTasks => {
                 if self.settings.is_some() {
@@ -477,13 +535,25 @@ impl Desktop {
         }
         let f = self.work.field(z);
         let request = std::mem::take(&mut self.app.perch_request);
-        let blocked = self.app.pet.sleeping || self.app.pet.focus.is_some();
+        let blocked =
+            self.app.pet.sleeping || self.app.pet.focus.is_some() || self.app.clock.visible();
         if request && !blocked {
             self.app.motion.gesture = None
         }
         // Use a single most recent pointer sample. It is never written to the save file.
         let input = behavior::Input {
-            enabled: self.app.pet.walk && !self.app.panel_open && self.press.is_none(),
+            home: if self.app.pet.quiet {
+                self.app
+                    .pet
+                    .pos
+                    .map(|(x, y)| Point::new(x as f64, y as f64 - 18. * z))
+            } else {
+                None
+            },
+            enabled: self.app.pet.walk
+                && !self.capturing()
+                && !self.app.panel_open
+                && self.press.is_none(),
             follow: self.app.follow && !self.app.panel_open,
             hovered: self.app.hovered,
             blocked: blocked || self.app.motion.gesture.is_some() && !self.brain.seated(),
@@ -496,7 +566,10 @@ impl Desktop {
             && !input.blocked
             && self.brain.choosing_ledge();
         let watching = self.brain.watching();
-        if !blocked && (request || (watching || choosing) && t >= self.scan_at) {
+        if !self.app.pet.quiet
+            && !blocked
+            && (request || (watching || choosing) && t >= self.scan_at)
+        {
             // A social interaction can hold Idle just before a decision.
             // Only actively approached or occupied ledges need fast scans.
             self.scan_at = t + if self.brain.seated() {
@@ -538,7 +611,11 @@ impl Desktop {
     fn state(&self) -> &'static str {
         use crate::motion::Gesture::*;
         if self.settings.is_some() {
-            return "挑选新外观";
+            return match self.tools.pages.tab {
+                settings::HELP => "查看快捷键",
+                settings::TOOLS => "使用工作工具",
+                _ => "挑选新外观",
+            };
         }
         if self.app.panel_open {
             return "陪你整理待办";
@@ -548,6 +625,13 @@ impl Desktop {
         }
         if self.app.game.is_some() || self.app.hunt.is_some() {
             return "一起玩游戏";
+        }
+        if let Some(timer) = self.app.pet.focus {
+            return if timer.paused > 0 {
+                "专注暂停"
+            } else {
+                "趴在专注钟上"
+            };
         }
         if self.app.pet.sleeping {
             return "睡觉";
@@ -566,9 +650,6 @@ impl Desktop {
                 Bath => "洗澡",
                 Celebrate => "庆祝",
             };
-        }
-        if self.app.pet.focus.is_some() {
-            return "安静陪伴";
         }
         if !self.app.pet.walk && !self.brain.watching() {
             return "原地休息";
@@ -594,8 +675,13 @@ impl Desktop {
     // Every exit, including a tray close with the frame clock stopped, goes
     // through this final write while this process still owns the profile.
     fn shutdown(&mut self) {
-        self.remember();
+        if !self.app.pet.quiet {
+            self.remember();
+        }
         self.save();
+        if self.app.pet.hotkeys {
+            platform::tools::hotkeys(self.win, false);
+        }
         let _ = self.lock.set_len(0);
     }
     fn update(&mut self, time: i64) {
@@ -605,11 +691,15 @@ impl Desktop {
         if now != self.app.now {
             (self.day, self.hour) = calendar()
         }
-        let track = !self.app.panel_open
+        let track = !self.capturing()
+            && !self.app.panel_open
             && if self.app.game.is_some() {
                 !self.app.paused
             } else {
-                self.app.pet.walk && !self.app.pet.sleeping && self.app.pet.focus.is_none()
+                self.app.pet.walk
+                    && !self.app.pet.quiet
+                    && !self.app.pet.sleeping
+                    && self.app.pet.focus.is_none()
             };
         let cursor = if track { Self::cursor() } else { None };
         if let Some((g, p)) = self.app.game.as_mut().zip(cursor) {
@@ -624,7 +714,15 @@ impl Desktop {
                 g.motion(x)
             }
         }
+        let focused = self.app.pet.focus.is_some();
         self.app.tick(dt, now, self.day);
+        if focused && self.app.pet.focus.is_none() {
+            self.refresh_settings();
+            if !self.capturing() {
+                self.hint("专注完成，休息一下吧");
+            }
+        }
+        self.tools_tick();
         self.sync_size();
         for e in events {
             self.handle(e)
@@ -635,7 +733,9 @@ impl Desktop {
             self.action(Action::Tasks);
         }
         self.behavior(dt, cursor);
-        self.keep_above(false);
+        if !self.capturing() {
+            self.keep_above(false);
+        }
         self.publish_state();
         if self.app.quit {
             platform::quit();
@@ -717,6 +817,7 @@ pub fn status() -> io::Result<()> {
         p.walk,
         ["小", "中", "大"][p.size]
     )?;
+    writeln!(output, "禁止跟随 {}  全局快捷键 {}", p.quiet, p.hotkeys)?;
     if let Some(label) = activity {
         writeln!(output, "正在做什么  {label}")?;
     }
